@@ -140,6 +140,10 @@ export class FrameDispatcher extends Dispatcher<Frame, channels.FrameChannel, Br
     return await this._frame.ariaSnapshot(progress, params);
   }
 
+  async operateByAriaRef(params: channels.FrameOperateByAriaRefParams, progress: Progress): Promise<channels.FrameOperateByAriaRefResult> {
+    return await this._frame.operateByAriaRef(params);
+  }
+
   async click(params: channels.FrameClickParams, progress: Progress): Promise<void> {
     progress.metadata.potentiallyClosesScope = true;
     return await this._frame.click(progress, params.selector, params);

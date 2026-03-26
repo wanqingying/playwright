@@ -15,72 +15,92 @@
  * limitations under the License.
  */
 
-import { BrowserContext } from './browserContext';
-import * as dom from './dom';
-import { TimeoutError } from './errors';
-import { prepareFilesForUpload } from './fileUploadUtils';
-import { FrameSelectors } from './frameSelectors';
-import { helper } from './helper';
-import { SdkObject } from './instrumentation';
-import * as js from './javascript';
-import * as network from './network';
-import { Page, ariaSnapshotForFrame } from './page';
-import { isAbortError, ProgressController } from './progress';
-import * as types from './types';
-import { LongStandingScope, asLocator, assert, constructURLBasedOnBaseURL, makeWaitForNextTask, renderTitleForCall } from '../utils';
-import { isSessionClosedError } from './protocolError';
-import { eventsHelper } from './utils/eventsHelper';
-import {  isInvalidSelectorError } from '../utils/isomorphic/selectorParser';
-import { ManualPromise } from '../utils/isomorphic/manualPromise';
-import { compressCallLog } from './callLog';
+import { BrowserContext } from "./browserContext";
+import * as dom from "./dom";
+import { TimeoutError } from "./errors";
+import { prepareFilesForUpload } from "./fileUploadUtils";
+import { FrameSelectors } from "./frameSelectors";
+import { helper } from "./helper";
+import { SdkObject } from "./instrumentation";
+import * as js from "./javascript";
+import * as network from "./network";
+import { Page, ariaSnapshotForFrame } from "./page";
+import { isAbortError, ProgressController } from "./progress";
+import * as types from "./types";
+import {
+  LongStandingScope,
+  asLocator,
+  assert,
+  constructURLBasedOnBaseURL,
+  makeWaitForNextTask,
+  renderTitleForCall,
+} from "../utils";
+import { isSessionClosedError } from "./protocolError";
+import { eventsHelper } from "./utils/eventsHelper";
+import { isInvalidSelectorError } from "../utils/isomorphic/selectorParser";
+import { ManualPromise } from "../utils/isomorphic/manualPromise";
+import { compressCallLog } from "./callLog";
 
-import type { ConsoleMessage } from './console';
-import type { SelectorInfo } from './frameSelectors';
-import type { ElementStateWithoutStable, FrameExpectParams, InjectedScript } from '@injected/injectedScript';
-import type { Progress } from './progress';
-import type { ScreenshotOptions } from './screenshotter';
-import type { RegisteredListener } from './utils/eventsHelper';
-import type { ParsedSelector } from '../utils/isomorphic/selectorParser';
-import type * as channels from '@protocol/channels';
+import type { ConsoleMessage } from "./console";
+import type { SelectorInfo } from "./frameSelectors";
+import type {
+  ElementStateWithoutStable,
+  FrameExpectParams,
+  InjectedScript,
+} from "@injected/injectedScript";
+import type { Progress } from "./progress";
+import type { ScreenshotOptions } from "./screenshotter";
+import type { RegisteredListener } from "./utils/eventsHelper";
+import type { ParsedSelector } from "../utils/isomorphic/selectorParser";
+import type * as channels from "@protocol/channels";
 
 type ContextData = {
-  contextPromise: ManualPromise<dom.FrameExecutionContext | { destroyedReason: string }>;
+  contextPromise: ManualPromise<
+    dom.FrameExecutionContext | { destroyedReason: string }
+  >;
   context: dom.FrameExecutionContext | null;
 };
 
 type DocumentInfo = {
   // Unfortunately, we don't have documentId when we find out about
   // a pending navigation from things like frameScheduledNavigaiton.
-  documentId: string | undefined,
-  request: network.Request | undefined,
+  documentId: string | undefined;
+  request: network.Request | undefined;
 };
 
 export type GotoResult = {
-  newDocumentId?: string,
+  newDocumentId?: string;
 };
 
 type ConsoleTagHandler = () => void;
 
-type RegularLifecycleEvent = Exclude<types.LifecycleEvent, 'networkidle'>;
+type RegularLifecycleEvent = Exclude<types.LifecycleEvent, "networkidle">;
 
-export type FunctionWithSource = (source: { context: BrowserContext, page: Page, frame: Frame}, ...args: any) => any;
+export type FunctionWithSource = (
+  source: { context: BrowserContext; page: Page; frame: Frame },
+  ...args: any
+) => any;
 
 export type NavigationEvent = {
   // New frame url after navigation.
-  url: string,
+  url: string;
   // New frame name after navigation.
-  name: string,
+  name: string;
   // Information about the new document for cross-document navigations.
   // Undefined for same-document navigations.
-  newDocument?: DocumentInfo,
+  newDocument?: DocumentInfo;
   // Error for cross-document navigations if any. When error is present,
   // the navigation did not commit.
-  error?: Error,
+  error?: Error;
   // Whether this event should be visible to the clients via the public APIs.
   isPublic?: boolean;
 };
 
-type ElementCallback<T, R> = (injected: InjectedScript, element: Element, data: T) => R;
+type ElementCallback<T, R> = (
+  injected: InjectedScript,
+  element: Element,
+  data: T,
+) => R;
 
 export class NavigationAbortedError extends Error {
   readonly documentId?: string;
@@ -90,9 +110,15 @@ export class NavigationAbortedError extends Error {
   }
 }
 
-export type ExpectResult = { matches: boolean, received?: any, log?: string[], timedOut?: boolean, errorMessage?: string };
+export type ExpectResult = {
+  matches: boolean;
+  received?: any;
+  log?: string[];
+  timedOut?: boolean;
+  errorMessage?: string;
+};
 
-const kDummyFrameId = '<dummy>';
+const kDummyFrameId = "<dummy>";
 
 export class FrameManager {
   private _page: Page;
@@ -113,14 +139,13 @@ export class FrameManager {
   }
 
   createDummyMainFrameIfNeeded() {
-    if (!this._mainFrame)
-      this.frameAttached(kDummyFrameId, null);
+    if (!this._mainFrame) this.frameAttached(kDummyFrameId, null);
   }
 
   dispose() {
     for (const frame of this._frames.values()) {
       frame._stopNetworkIdleTimer();
-      frame._invalidateNonStallingEvaluations('Target crashed');
+      frame._invalidateNonStallingEvaluations("Target crashed");
     }
   }
 
@@ -135,8 +160,7 @@ export class FrameManager {
 
     function collect(frame: Frame) {
       frames.push(frame);
-      for (const subframe of frame.childFrames())
-        collect(subframe);
+      for (const subframe of frame.childFrames()) collect(subframe);
     }
   }
 
@@ -144,7 +168,10 @@ export class FrameManager {
     return this._frames.get(frameId) || null;
   }
 
-  frameAttached(frameId: string, parentFrameId: string | null | undefined): Frame {
+  frameAttached(
+    frameId: string,
+    parentFrameId: string | null | undefined,
+  ): Frame {
     const parentFrame = parentFrameId ? this._frames.get(parentFrameId)! : null;
     if (!parentFrame) {
       if (this._mainFrame) {
@@ -166,9 +193,12 @@ export class FrameManager {
     }
   }
 
-  async waitForSignalsCreatedBy<T>(progress: Progress, waitAfter: boolean, action: () => Promise<T>): Promise<T> {
-    if (!waitAfter)
-      return action();
+  async waitForSignalsCreatedBy<T>(
+    progress: Progress,
+    waitAfter: boolean,
+    action: () => Promise<T>,
+  ): Promise<T> {
+    if (!waitAfter) return action();
     const barrier = new SignalBarrier(progress);
     this._signalBarriers.add(barrier);
     try {
@@ -184,31 +214,41 @@ export class FrameManager {
   }
 
   frameWillPotentiallyRequestNavigation() {
-    for (const barrier of this._signalBarriers)
-      barrier.retain();
+    for (const barrier of this._signalBarriers) barrier.retain();
   }
 
   frameDidPotentiallyRequestNavigation() {
-    for (const barrier of this._signalBarriers)
-      barrier.release();
+    for (const barrier of this._signalBarriers) barrier.release();
   }
 
   frameRequestedNavigation(frameId: string, documentId?: string) {
     const frame = this._frames.get(frameId);
-    if (!frame)
-      return;
+    if (!frame) return;
     for (const barrier of this._signalBarriers)
       barrier.addFrameNavigation(frame);
-    if (frame.pendingDocument() && frame.pendingDocument()!.documentId === documentId) {
+    if (
+      frame.pendingDocument() &&
+      frame.pendingDocument()!.documentId === documentId
+    ) {
       // Do not override request with undefined.
       return;
     }
 
-    const request = documentId ? Array.from(frame._inflightRequests).find(request => request._documentId === documentId) : undefined;
+    const request = documentId
+      ? Array.from(frame._inflightRequests).find(
+          (request) => request._documentId === documentId,
+        )
+      : undefined;
     frame.setPendingDocument({ documentId, request });
   }
 
-  frameCommittedNewDocumentNavigation(frameId: string, url: string, name: string, documentId: string, initial: boolean) {
+  frameCommittedNewDocumentNavigation(
+    frameId: string,
+    url: string,
+    name: string,
+    documentId: string,
+    initial: boolean,
+  ) {
     const frame = this._frames.get(frameId)!;
     this.removeChildFramesRecursively(frame);
     this.clearWebSockets(frame);
@@ -241,7 +281,12 @@ export class FrameManager {
     }
 
     frame._onClearLifecycle();
-    const navigationEvent: NavigationEvent = { url, name, newDocument: frame._currentDocument, isPublic: true };
+    const navigationEvent: NavigationEvent = {
+      url,
+      name,
+      newDocument: frame._currentDocument,
+      isPublic: true,
+    };
     this._fireInternalFrameNavigation(frame, navigationEvent);
     if (!initial) {
       frame.apiLog(`  navigated to "${url}"`);
@@ -253,24 +298,37 @@ export class FrameManager {
 
   frameCommittedSameDocumentNavigation(frameId: string, url: string) {
     const frame = this._frames.get(frameId);
-    if (!frame)
-      return;
+    if (!frame) return;
     const pending = frame.pendingDocument();
-    if (pending && pending.documentId === undefined && pending.request === undefined) {
+    if (
+      pending &&
+      pending.documentId === undefined &&
+      pending.request === undefined
+    ) {
       // WebKit has notified about the same-document navigation being requested, so clear it.
       frame.setPendingDocument(undefined);
     }
     frame._url = url;
-    const navigationEvent: NavigationEvent = { url, name: frame._name, isPublic: true };
+    const navigationEvent: NavigationEvent = {
+      url,
+      name: frame._name,
+      isPublic: true,
+    };
     this._fireInternalFrameNavigation(frame, navigationEvent);
     frame.apiLog(`  navigated to "${url}"`);
   }
 
-  frameAbortedNavigation(frameId: string, errorText: string, documentId?: string) {
+  frameAbortedNavigation(
+    frameId: string,
+    errorText: string,
+    documentId?: string,
+  ) {
     const frame = this._frames.get(frameId);
-    if (!frame || !frame.pendingDocument())
-      return;
-    if (documentId !== undefined && frame.pendingDocument()!.documentId !== documentId)
+    if (!frame || !frame.pendingDocument()) return;
+    if (
+      documentId !== undefined &&
+      frame.pendingDocument()!.documentId !== documentId
+    )
       return;
     const navigationEvent: NavigationEvent = {
       url: frame._url,
@@ -293,8 +351,7 @@ export class FrameManager {
 
   frameLifecycleEvent(frameId: string, event: RegularLifecycleEvent) {
     const frame = this._frames.get(frameId);
-    if (frame)
-      frame._onLifecycleEvent(event);
+    if (frame) frame._onLifecycleEvent(event);
   }
 
   requestStarted(request: network.Request, route?: network.RouteDelegate) {
@@ -304,39 +361,51 @@ export class FrameManager {
       frame.setPendingDocument({ documentId: request._documentId, request });
     if (request._isFavicon) {
       // Abort favicon requests to avoid network access in case of interception.
-      route?.abort('aborted').catch(() => {});
+      route?.abort("aborted").catch(() => {});
       return;
     }
     this._page.addNetworkRequest(request);
     this._page.emitOnContext(BrowserContext.Events.Request, request);
     if (route)
-      new network.Route(request, route).handle([...this._page.requestInterceptors, ...this._page.browserContext.requestInterceptors]);
+      new network.Route(request, route).handle([
+        ...this._page.requestInterceptors,
+        ...this._page.browserContext.requestInterceptors,
+      ]);
   }
 
   requestReceivedResponse(response: network.Response) {
-    if (response.request()._isFavicon)
-      return;
+    if (response.request()._isFavicon) return;
     this._page.emitOnContext(BrowserContext.Events.Response, response);
   }
 
-  reportRequestFinished(request: network.Request, response: network.Response | null) {
+  reportRequestFinished(
+    request: network.Request,
+    response: network.Response | null,
+  ) {
     this._inflightRequestFinished(request);
-    if (request._isFavicon)
-      return;
-    this._page.emitOnContext(BrowserContext.Events.RequestFinished, { request, response });
+    if (request._isFavicon) return;
+    this._page.emitOnContext(BrowserContext.Events.RequestFinished, {
+      request,
+      response,
+    });
   }
 
   requestFailed(request: network.Request, canceled: boolean) {
     const frame = request.frame()!;
     this._inflightRequestFinished(request);
-    if (frame.pendingDocument() && frame.pendingDocument()!.request === request) {
+    if (
+      frame.pendingDocument() &&
+      frame.pendingDocument()!.request === request
+    ) {
       let errorText = request.failure()!.errorText;
-      if (canceled)
-        errorText += '; maybe frame was detached?';
-      this.frameAbortedNavigation(frame._id, errorText, frame.pendingDocument()!.documentId);
+      if (canceled) errorText += "; maybe frame was detached?";
+      this.frameAbortedNavigation(
+        frame._id,
+        errorText,
+        frame.pendingDocument()!.documentId,
+      );
     }
-    if (request._isFavicon)
-      return;
+    if (request._isFavicon) return;
     this._page.emitOnContext(BrowserContext.Events.RequestFailed, request);
   }
 
@@ -355,31 +424,24 @@ export class FrameManager {
 
   private _inflightRequestFinished(request: network.Request) {
     const frame = request.frame()!;
-    if (request._isFavicon)
-      return;
-    if (!frame._inflightRequests.has(request))
-      return;
+    if (request._isFavicon) return;
+    if (!frame._inflightRequests.has(request)) return;
     frame._inflightRequests.delete(request);
-    if (frame._inflightRequests.size === 0)
-      frame._startNetworkIdleTimer();
+    if (frame._inflightRequests.size === 0) frame._startNetworkIdleTimer();
   }
 
   private _inflightRequestStarted(request: network.Request) {
     const frame = request.frame()!;
-    if (request._isFavicon)
-      return;
+    if (request._isFavicon) return;
     frame._inflightRequests.add(request);
-    if (frame._inflightRequests.size === 1)
-      frame._stopNetworkIdleTimer();
+    if (frame._inflightRequests.size === 1) frame._stopNetworkIdleTimer();
   }
 
   interceptConsoleMessage(message: ConsoleMessage): boolean {
-    if (message.type() !== 'debug')
-      return false;
+    if (message.type() !== "debug") return false;
     const tag = message.text();
     const handler = this._consoleMessageTags.get(tag);
-    if (!handler)
-      return false;
+    if (!handler) return false;
     this._consoleMessageTags.delete(tag);
     handler();
     return true;
@@ -387,8 +449,7 @@ export class FrameManager {
 
   clearWebSockets(frame: Frame) {
     // TODO: attribute sockets to frames.
-    if (frame.parentFrame())
-      return;
+    if (frame.parentFrame()) return;
     this._webSockets.clear();
   }
 
@@ -399,41 +460,34 @@ export class FrameManager {
 
   onWebSocketRequest(requestId: string) {
     const ws = this._webSockets.get(requestId);
-    if (ws && ws.markAsNotified())
-      this._page.emit(Page.Events.WebSocket, ws);
+    if (ws && ws.markAsNotified()) this._page.emit(Page.Events.WebSocket, ws);
   }
 
   onWebSocketResponse(requestId: string, status: number, statusText: string) {
     const ws = this._webSockets.get(requestId);
-    if (status < 400)
-      return;
-    if (ws)
-      ws.error(`${statusText}: ${status}`);
+    if (status < 400) return;
+    if (ws) ws.error(`${statusText}: ${status}`);
   }
 
   onWebSocketFrameSent(requestId: string, opcode: number, data: string) {
     const ws = this._webSockets.get(requestId);
-    if (ws)
-      ws.frameSent(opcode, data);
+    if (ws) ws.frameSent(opcode, data);
   }
 
   webSocketFrameReceived(requestId: string, opcode: number, data: string) {
     const ws = this._webSockets.get(requestId);
-    if (ws)
-      ws.frameReceived(opcode, data);
+    if (ws) ws.frameReceived(opcode, data);
   }
 
   webSocketClosed(requestId: string) {
     const ws = this._webSockets.get(requestId);
-    if (ws)
-      ws.closed();
+    if (ws) ws.closed();
     this._webSockets.delete(requestId);
   }
 
   webSocketError(requestId: string, errorMessage: string): void {
     const ws = this._webSockets.get(requestId);
-    if (ws)
-      ws.error(errorMessage);
+    if (ws) ws.error(errorMessage);
   }
 
   private _fireInternalFrameNavigation(frame: Frame, event: NavigationEvent) {
@@ -442,9 +496,9 @@ export class FrameManager {
 }
 
 const FrameEvent = {
-  InternalNavigation: 'internalnavigation',
-  AddLifecycle: 'addlifecycle',
-  RemoveLifecycle: 'removelifecycle',
+  InternalNavigation: "internalnavigation",
+  AddLifecycle: "addlifecycle",
+  RemoveLifecycle: "removelifecycle",
 } as const;
 
 export type FrameEventMap = {
@@ -464,20 +518,25 @@ export class Frame extends SdkObject<FrameEventMap> {
   private _pendingDocument: DocumentInfo | undefined;
   readonly _page: Page;
   private _parentFrame: Frame | null;
-  _url = '';
+  _url = "";
   private _contextData = new Map<types.World, ContextData>();
   private _childFrames = new Set<Frame>();
-  _name = '';
+  _name = "";
   _inflightRequests = new Set<network.Request>();
   private _networkIdleTimer: NodeJS.Timeout | undefined;
   private _setContentCounter = 0;
   readonly _detachedScope = new LongStandingScope();
-  private _raceAgainstEvaluationStallingEventsPromises = new Set<ManualPromise<any>>();
-  readonly _redirectedNavigations = new Map<string, { url: string, gotoPromise: Promise<network.Response | null> }>(); // documentId -> data
+  private _raceAgainstEvaluationStallingEventsPromises = new Set<
+    ManualPromise<any>
+  >();
+  readonly _redirectedNavigations = new Map<
+    string,
+    { url: string; gotoPromise: Promise<network.Response | null> }
+  >(); // documentId -> data
   readonly selectors: FrameSelectors;
 
   constructor(page: Page, id: string, parentFrame: Frame | null) {
-    super(page, 'frame');
+    super(page, "frame");
     this.attribution.frame = this;
     this.seq = page.frameManager.nextFrameSeq();
     this._id = id;
@@ -486,17 +545,21 @@ export class Frame extends SdkObject<FrameEventMap> {
     this._currentDocument = { documentId: undefined, request: undefined };
     this.selectors = new FrameSelectors(this);
 
-    this._contextData.set('main', { contextPromise: new ManualPromise(), context: null });
-    this._contextData.set('utility', { contextPromise: new ManualPromise(), context: null });
-    this._setContext('main', null);
-    this._setContext('utility', null);
+    this._contextData.set("main", {
+      contextPromise: new ManualPromise(),
+      context: null,
+    });
+    this._contextData.set("utility", {
+      contextPromise: new ManualPromise(),
+      context: null,
+    });
+    this._setContext("main", null);
+    this._setContext("utility", null);
 
-    if (this._parentFrame)
-      this._parentFrame._childFrames.add(this);
+    if (this._parentFrame) this._parentFrame._childFrames.add(this);
 
-    this._firedLifecycleEvents.add('commit');
-    if (id !== kDummyFrameId)
-      this._startNetworkIdleTimer();
+    this._firedLifecycleEvents.add("commit");
+    if (id !== kDummyFrameId) this._startNetworkIdleTimer();
   }
 
   isDetached(): boolean {
@@ -504,11 +567,10 @@ export class Frame extends SdkObject<FrameEventMap> {
   }
 
   _onLifecycleEvent(event: RegularLifecycleEvent) {
-    if (this._firedLifecycleEvents.has(event))
-      return;
+    if (this._firedLifecycleEvents.has(event)) return;
     this._firedLifecycleEvents.add(event);
     this.emit(Frame.Events.AddLifecycle, event);
-    if (this === this._page.mainFrame() && this._url !== 'about:blank')
+    if (this === this._page.mainFrame() && this._url !== "about:blank")
       this.apiLog(`  "${event}" event fired`);
     this._page.mainFrame()._recalculateNetworkIdle();
   }
@@ -518,18 +580,23 @@ export class Frame extends SdkObject<FrameEventMap> {
       this.emit(Frame.Events.RemoveLifecycle, event);
     this._firedLifecycleEvents.clear();
     // Keep the current navigation request if any.
-    this._inflightRequests = new Set(Array.from(this._inflightRequests).filter(request => request === this._currentDocument.request));
+    this._inflightRequests = new Set(
+      Array.from(this._inflightRequests).filter(
+        (request) => request === this._currentDocument.request,
+      ),
+    );
     this._stopNetworkIdleTimer();
-    if (this._inflightRequests.size === 0)
-      this._startNetworkIdleTimer();
+    if (this._inflightRequests.size === 0) this._startNetworkIdleTimer();
     this._page.mainFrame()._recalculateNetworkIdle(this);
-    this._onLifecycleEvent('commit');
+    this._onLifecycleEvent("commit");
   }
 
   setPendingDocument(documentInfo: DocumentInfo | undefined) {
     this._pendingDocument = documentInfo;
     if (documentInfo)
-      this._invalidateNonStallingEvaluations('Navigation interrupted the evaluation');
+      this._invalidateNonStallingEvaluations(
+        "Navigation interrupted the evaluation",
+      );
   }
 
   pendingDocument(): DocumentInfo | undefined {
@@ -537,45 +604,50 @@ export class Frame extends SdkObject<FrameEventMap> {
   }
 
   _invalidateNonStallingEvaluations(message: string) {
-    if (!this._raceAgainstEvaluationStallingEventsPromises.size)
-      return;
+    if (!this._raceAgainstEvaluationStallingEventsPromises.size) return;
     const error = new Error(message);
     for (const promise of this._raceAgainstEvaluationStallingEventsPromises)
       promise.reject(error);
   }
 
-  async raceAgainstEvaluationStallingEvents<T>(cb: () => Promise<T>): Promise<T> {
+  async raceAgainstEvaluationStallingEvents<T>(
+    cb: () => Promise<T>,
+  ): Promise<T> {
     if (this._pendingDocument)
-      throw new Error('Frame is currently attempting a navigation');
-    if (this._page.browserContext.dialogManager.hasOpenDialogsForPage(this._page))
-      throw new Error('Open JavaScript dialog prevents evaluation');
+      throw new Error("Frame is currently attempting a navigation");
+    if (
+      this._page.browserContext.dialogManager.hasOpenDialogsForPage(this._page)
+    )
+      throw new Error("Open JavaScript dialog prevents evaluation");
 
     const promise = new ManualPromise<T>();
     this._raceAgainstEvaluationStallingEventsPromises.add(promise);
     try {
-      return await Promise.race([
-        cb(),
-        promise
-      ]);
+      return await Promise.race([cb(), promise]);
     } finally {
       this._raceAgainstEvaluationStallingEventsPromises.delete(promise);
     }
   }
 
-  nonStallingRawEvaluateInExistingMainContext(expression: string): Promise<any> {
+  nonStallingRawEvaluateInExistingMainContext(
+    expression: string,
+  ): Promise<any> {
     return this.raceAgainstEvaluationStallingEvents(() => {
       const context = this._existingMainContext();
       if (!context)
-        throw new Error('Frame does not yet have a main execution context');
+        throw new Error("Frame does not yet have a main execution context");
       return context.rawEvaluateJSON(expression);
     });
   }
 
-  nonStallingEvaluateInExistingContext(expression: string, world: types.World): Promise<any> {
+  nonStallingEvaluateInExistingContext(
+    expression: string,
+    world: types.World,
+  ): Promise<any> {
     return this.raceAgainstEvaluationStallingEvents(() => {
       const context = this._contextData.get(world)?.context;
       if (!context)
-        throw new Error('Frame does not yet have the execution context');
+        throw new Error("Frame does not yet have the execution context");
       return context.evaluateExpression(expression, { isFunction: false });
     });
   }
@@ -585,59 +657,93 @@ export class Frame extends SdkObject<FrameEventMap> {
     for (const child of this._childFrames) {
       child._recalculateNetworkIdle(frameThatAllowsRemovingNetworkIdle);
       // We require networkidle event to be fired in the whole frame subtree, and then consider it done.
-      if (!child._firedLifecycleEvents.has('networkidle'))
+      if (!child._firedLifecycleEvents.has("networkidle"))
         isNetworkIdle = false;
     }
-    if (isNetworkIdle && !this._firedLifecycleEvents.has('networkidle')) {
-      this._firedLifecycleEvents.add('networkidle');
-      this.emit(Frame.Events.AddLifecycle, 'networkidle');
-      if (this === this._page.mainFrame() && this._url !== 'about:blank')
+    if (isNetworkIdle && !this._firedLifecycleEvents.has("networkidle")) {
+      this._firedLifecycleEvents.add("networkidle");
+      this.emit(Frame.Events.AddLifecycle, "networkidle");
+      if (this === this._page.mainFrame() && this._url !== "about:blank")
         this.apiLog(`  "networkidle" event fired`);
     }
-    if (frameThatAllowsRemovingNetworkIdle !== this && this._firedLifecycleEvents.has('networkidle') && !isNetworkIdle) {
+    if (
+      frameThatAllowsRemovingNetworkIdle !== this &&
+      this._firedLifecycleEvents.has("networkidle") &&
+      !isNetworkIdle
+    ) {
       // Usually, networkidle is fired once and not removed after that.
       // However, when we clear them right before a new commit, this is allowed for a particular frame.
-      this._firedLifecycleEvents.delete('networkidle');
-      this.emit(Frame.Events.RemoveLifecycle, 'networkidle');
+      this._firedLifecycleEvents.delete("networkidle");
+      this.emit(Frame.Events.RemoveLifecycle, "networkidle");
     }
   }
 
-  async raceNavigationAction(progress: Progress, action: () => Promise<network.Response | null>): Promise<network.Response | null> {
-    return LongStandingScope.raceMultiple([
-      this._detachedScope,
-      this._page.openScope,
-    ], action().catch(e => {
-      if (e instanceof NavigationAbortedError && e.documentId) {
-        const data = this._redirectedNavigations.get(e.documentId);
-        if (data) {
-          progress.log(`waiting for redirected navigation to "${data.url}"`);
-          return progress.race(data.gotoPromise);
+  async raceNavigationAction(
+    progress: Progress,
+    action: () => Promise<network.Response | null>,
+  ): Promise<network.Response | null> {
+    return LongStandingScope.raceMultiple(
+      [this._detachedScope, this._page.openScope],
+      action().catch((e) => {
+        if (e instanceof NavigationAbortedError && e.documentId) {
+          const data = this._redirectedNavigations.get(e.documentId);
+          if (data) {
+            progress.log(`waiting for redirected navigation to "${data.url}"`);
+            return progress.race(data.gotoPromise);
+          }
         }
-      }
-      throw e;
-    }));
+        throw e;
+      }),
+    );
   }
 
-  redirectNavigation(url: string, documentId: string, referer: string | undefined) {
+  redirectNavigation(
+    url: string,
+    documentId: string,
+    referer: string | undefined,
+  ) {
     const controller = new ProgressController();
     const data = {
       url,
-      gotoPromise: controller.run(progress => this.gotoImpl(progress, url, { referer }), 0),
+      gotoPromise: controller.run(
+        (progress) => this.gotoImpl(progress, url, { referer }),
+        0,
+      ),
     };
     this._redirectedNavigations.set(documentId, data);
-    data.gotoPromise.finally(() => this._redirectedNavigations.delete(documentId));
+    data.gotoPromise.finally(() =>
+      this._redirectedNavigations.delete(documentId),
+    );
   }
 
-  async goto(progress: Progress, url: string, options: types.GotoOptions = {}): Promise<network.Response | null> {
-    const constructedNavigationURL = constructURLBasedOnBaseURL(this._page.browserContext._options.baseURL, url);
-    return this.raceNavigationAction(progress, async () => this.gotoImpl(progress, constructedNavigationURL, options));
+  async goto(
+    progress: Progress,
+    url: string,
+    options: types.GotoOptions = {},
+  ): Promise<network.Response | null> {
+    const constructedNavigationURL = constructURLBasedOnBaseURL(
+      this._page.browserContext._options.baseURL,
+      url,
+    );
+    return this.raceNavigationAction(progress, async () =>
+      this.gotoImpl(progress, constructedNavigationURL, options),
+    );
   }
 
-  async gotoImpl(progress: Progress, url: string, options: types.GotoOptions): Promise<network.Response | null> {
-    const waitUntil = verifyLifecycle('waitUntil', options.waitUntil === undefined ? 'load' : options.waitUntil);
+  async gotoImpl(
+    progress: Progress,
+    url: string,
+    options: types.GotoOptions,
+  ): Promise<network.Response | null> {
+    const waitUntil = verifyLifecycle(
+      "waitUntil",
+      options.waitUntil === undefined ? "load" : options.waitUntil,
+    );
     progress.log(`navigating to "${url}", waiting until "${waitUntil}"`);
     const headers = this._page.extraHTTPHeaders() || [];
-    const refererHeader = headers.find(h => h.name.toLowerCase() === 'referer');
+    const refererHeader = headers.find(
+      (h) => h.name.toLowerCase() === "referer",
+    );
     let referer = refererHeader ? refererHeader.value : undefined;
     if (options.referer !== undefined) {
       if (referer !== undefined && referer !== options.referer)
@@ -647,75 +753,124 @@ export class Frame extends SdkObject<FrameEventMap> {
     url = helper.completeUserURL(url);
 
     const navigationEvents: NavigationEvent[] = [];
-    const collectNavigations = (arg: NavigationEvent) => navigationEvents.push(arg);
+    const collectNavigations = (arg: NavigationEvent) =>
+      navigationEvents.push(arg);
     this.on(Frame.Events.InternalNavigation, collectNavigations);
-    const navigateResult = await progress.race(this._page.delegate.navigateFrame(this, url, referer)).finally(
-        () => this.off(Frame.Events.InternalNavigation, collectNavigations));
+    const navigateResult = await progress
+      .race(this._page.delegate.navigateFrame(this, url, referer))
+      .finally(() =>
+        this.off(Frame.Events.InternalNavigation, collectNavigations),
+      );
 
     let event: NavigationEvent;
     if (navigateResult.newDocumentId) {
       const predicate = (event: NavigationEvent) => {
         // We are interested either in this specific document, or any other document that
         // did commit and replaced the expected document.
-        return event.newDocument && (event.newDocument.documentId === navigateResult.newDocumentId || !event.error);
+        return (
+          event.newDocument &&
+          (event.newDocument.documentId === navigateResult.newDocumentId ||
+            !event.error)
+        );
       };
       const events = navigationEvents.filter(predicate);
-      if (events.length)
-        event = events[0];
+      if (events.length) event = events[0];
       else
-        event = await helper.waitForEvent(progress, this, Frame.Events.InternalNavigation, predicate).promise;
+        event = await helper.waitForEvent(
+          progress,
+          this,
+          Frame.Events.InternalNavigation,
+          predicate,
+        ).promise;
       if (event.newDocument!.documentId !== navigateResult.newDocumentId) {
         // This is just a sanity check. In practice, new navigation should
         // cancel the previous one and report "request cancelled"-like error.
-        throw new NavigationAbortedError(navigateResult.newDocumentId, `Navigation to "${url}" is interrupted by another navigation to "${event.url}"`);
+        throw new NavigationAbortedError(
+          navigateResult.newDocumentId,
+          `Navigation to "${url}" is interrupted by another navigation to "${event.url}"`,
+        );
       }
-      if (event.error)
-        throw event.error;
+      if (event.error) throw event.error;
     } else {
       // Wait for same document navigation.
       const predicate = (e: NavigationEvent) => !e.newDocument;
       const events = navigationEvents.filter(predicate);
-      if (events.length)
-        event = events[0];
+      if (events.length) event = events[0];
       else
-        event = await helper.waitForEvent(progress, this, Frame.Events.InternalNavigation, predicate).promise;
+        event = await helper.waitForEvent(
+          progress,
+          this,
+          Frame.Events.InternalNavigation,
+          predicate,
+        ).promise;
     }
 
     if (!this._firedLifecycleEvents.has(waitUntil))
-      await helper.waitForEvent(progress, this, Frame.Events.AddLifecycle, (e: types.LifecycleEvent) => e === waitUntil).promise;
+      await helper.waitForEvent(
+        progress,
+        this,
+        Frame.Events.AddLifecycle,
+        (e: types.LifecycleEvent) => e === waitUntil,
+      ).promise;
 
     const request = event.newDocument ? event.newDocument.request : undefined;
-    const response = request ? progress.race(request._finalRequest().response()) : null;
+    const response = request
+      ? progress.race(request._finalRequest().response())
+      : null;
     return response;
   }
 
-  async _waitForNavigation(progress: Progress, requiresNewDocument: boolean, options: types.NavigateOptions): Promise<network.Response | null> {
-    const waitUntil = verifyLifecycle('waitUntil', options.waitUntil === undefined ? 'load' : options.waitUntil);
+  async _waitForNavigation(
+    progress: Progress,
+    requiresNewDocument: boolean,
+    options: types.NavigateOptions,
+  ): Promise<network.Response | null> {
+    const waitUntil = verifyLifecycle(
+      "waitUntil",
+      options.waitUntil === undefined ? "load" : options.waitUntil,
+    );
     progress.log(`waiting for navigation until "${waitUntil}"`);
 
-    const navigationEvent: NavigationEvent = await helper.waitForEvent(progress, this, Frame.Events.InternalNavigation, (event: NavigationEvent) => {
-      // Any failed navigation results in a rejection.
-      if (event.error)
+    const navigationEvent: NavigationEvent = await helper.waitForEvent(
+      progress,
+      this,
+      Frame.Events.InternalNavigation,
+      (event: NavigationEvent) => {
+        // Any failed navigation results in a rejection.
+        if (event.error) return true;
+        if (requiresNewDocument && !event.newDocument) return false;
+        progress.log(`  navigated to "${this._url}"`);
         return true;
-      if (requiresNewDocument && !event.newDocument)
-        return false;
-      progress.log(`  navigated to "${this._url}"`);
-      return true;
-    }).promise;
-    if (navigationEvent.error)
-      throw navigationEvent.error;
+      },
+    ).promise;
+    if (navigationEvent.error) throw navigationEvent.error;
 
     if (!this._firedLifecycleEvents.has(waitUntil))
-      await helper.waitForEvent(progress, this, Frame.Events.AddLifecycle, (e: types.LifecycleEvent) => e === waitUntil).promise;
+      await helper.waitForEvent(
+        progress,
+        this,
+        Frame.Events.AddLifecycle,
+        (e: types.LifecycleEvent) => e === waitUntil,
+      ).promise;
 
-    const request = navigationEvent.newDocument ? navigationEvent.newDocument.request : undefined;
+    const request = navigationEvent.newDocument
+      ? navigationEvent.newDocument.request
+      : undefined;
     return request ? progress.race(request._finalRequest().response()) : null;
   }
 
-  async waitForLoadState(progress: Progress, state: types.LifecycleEvent): Promise<void> {
-    const waitUntil = verifyLifecycle('state', state);
+  async waitForLoadState(
+    progress: Progress,
+    state: types.LifecycleEvent,
+  ): Promise<void> {
+    const waitUntil = verifyLifecycle("state", state);
     if (!this._firedLifecycleEvents.has(waitUntil))
-      await helper.waitForEvent(progress, this, Frame.Events.AddLifecycle, (e: types.LifecycleEvent) => e === waitUntil).promise;
+      await helper.waitForEvent(
+        progress,
+        this,
+        Frame.Events.AddLifecycle,
+        (e: types.LifecycleEvent) => e === waitUntil,
+      ).promise;
   }
 
   async frameElement(): Promise<dom.ElementHandle> {
@@ -723,138 +878,254 @@ export class Frame extends SdkObject<FrameEventMap> {
   }
 
   _context(world: types.World): Promise<dom.FrameExecutionContext> {
-    return this._contextData.get(world)!.contextPromise.then(contextOrDestroyedReason => {
-      if (contextOrDestroyedReason instanceof js.ExecutionContext)
-        return contextOrDestroyedReason;
-      throw new Error(contextOrDestroyedReason.destroyedReason);
-    });
+    return this._contextData
+      .get(world)!
+      .contextPromise.then((contextOrDestroyedReason) => {
+        if (contextOrDestroyedReason instanceof js.ExecutionContext)
+          return contextOrDestroyedReason;
+        throw new Error(contextOrDestroyedReason.destroyedReason);
+      });
   }
 
   _mainContext(): Promise<dom.FrameExecutionContext> {
-    return this._context('main');
+    return this._context("main");
   }
 
   private _existingMainContext(): dom.FrameExecutionContext | null {
-    return this._contextData.get('main')?.context || null;
+    return this._contextData.get("main")?.context || null;
   }
 
   _utilityContext(): Promise<dom.FrameExecutionContext> {
-    return this._context('utility');
+    return this._context("utility");
   }
 
-  async evaluateExpression(expression: string, options: { isFunction?: boolean, world?: types.World } = {}, arg?: any): Promise<any> {
-    const context = await this._context(options.world ?? 'main');
+  async evaluateExpression(
+    expression: string,
+    options: { isFunction?: boolean; world?: types.World } = {},
+    arg?: any,
+  ): Promise<any> {
+    const context = await this._context(options.world ?? "main");
     const value = await context.evaluateExpression(expression, options, arg);
     return value;
   }
 
-  async evaluateExpressionHandle(expression: string, options: { isFunction?: boolean, world?: types.World } = {}, arg?: any): Promise<js.JSHandle<any>> {
-    const context = await this._context(options.world ?? 'main');
-    const value = await context.evaluateExpressionHandle(expression, options, arg);
+  async evaluateExpressionHandle(
+    expression: string,
+    options: { isFunction?: boolean; world?: types.World } = {},
+    arg?: any,
+  ): Promise<js.JSHandle<any>> {
+    const context = await this._context(options.world ?? "main");
+    const value = await context.evaluateExpressionHandle(
+      expression,
+      options,
+      arg,
+    );
     return value;
   }
 
-  async querySelector(selector: string, options: types.StrictOptions): Promise<dom.ElementHandle<Element> | null> {
+  async querySelector(
+    selector: string,
+    options: types.StrictOptions,
+  ): Promise<dom.ElementHandle<Element> | null> {
     this.apiLog(`    finding element using the selector "${selector}"`);
     return this.selectors.query(selector, options);
   }
 
-  async waitForSelector(progress: Progress, selector: string, performActionPreChecksAndLog: boolean, options: types.WaitForElementOptions, scope?: dom.ElementHandle): Promise<dom.ElementHandle<Element> | null> {
+  async waitForSelector(
+    progress: Progress,
+    selector: string,
+    performActionPreChecksAndLog: boolean,
+    options: types.WaitForElementOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<dom.ElementHandle<Element> | null> {
     if ((options as any).visibility)
-      throw new Error('options.visibility is not supported, did you mean options.state?');
-    if ((options as any).waitFor && (options as any).waitFor !== 'visible')
-      throw new Error('options.waitFor is not supported, did you mean options.state?');
-    const { state = 'visible' } = options;
-    if (!['attached', 'detached', 'visible', 'hidden'].includes(state))
-      throw new Error(`state: expected one of (attached|detached|visible|hidden)`);
+      throw new Error(
+        "options.visibility is not supported, did you mean options.state?",
+      );
+    if ((options as any).waitFor && (options as any).waitFor !== "visible")
+      throw new Error(
+        "options.waitFor is not supported, did you mean options.state?",
+      );
+    const { state = "visible" } = options;
+    if (!["attached", "detached", "visible", "hidden"].includes(state))
+      throw new Error(
+        `state: expected one of (attached|detached|visible|hidden)`,
+      );
     if (performActionPreChecksAndLog)
-      progress.log(`waiting for ${this._asLocator(selector)}${state === 'attached' ? '' : ' to be ' + state}`);
-    const promise = this.retryWithProgressAndTimeouts(progress, [0, 20, 50, 100, 100, 500], async continuePolling => {
-      if (performActionPreChecksAndLog)
-        await this._page.performActionPreChecks(progress);
+      progress.log(
+        `waiting for ${this._asLocator(selector)}${state === "attached" ? "" : " to be " + state}`,
+      );
+    const promise = this.retryWithProgressAndTimeouts(
+      progress,
+      [0, 20, 50, 100, 100, 500],
+      async (continuePolling) => {
+        if (performActionPreChecksAndLog)
+          await this._page.performActionPreChecks(progress);
 
-      const resolved = await progress.race(this.selectors.resolveInjectedForSelector(selector, options, scope));
-      if (!resolved) {
-        if (state === 'hidden' || state === 'detached')
-          return null;
-        return continuePolling;
-      }
-      const result = await progress.race(resolved.injected.evaluateHandle((injected, { info, root }) => {
-        if (root && !root.isConnected)
-          throw injected.createStacklessError('Element is not attached to the DOM');
-        const elements = injected.querySelectorAll(info.parsed, root || document);
-        const element: Element | undefined  = elements[0];
-        const visible = element ? injected.utils.isElementVisible(element) : false;
-        let log = '';
-        if (elements.length > 1) {
-          if (info.strict)
-            throw injected.strictModeViolationError(info.parsed, elements);
-          log = `  locator resolved to ${elements.length} elements. Proceeding with the first one: ${injected.previewNode(elements[0])}`;
-        } else if (element) {
-          log = `  locator resolved to ${visible ? 'visible' : 'hidden'} ${injected.previewNode(element)}`;
+        const resolved = await progress.race(
+          this.selectors.resolveInjectedForSelector(selector, options, scope),
+        );
+        if (!resolved) {
+          if (state === "hidden" || state === "detached") return null;
+          return continuePolling;
         }
-        injected.checkDeprecatedSelectorUsage(info.parsed, elements);
-        return { log, element, visible, attached: !!element };
-      }, { info: resolved.info, root: resolved.frame === this ? scope : undefined }));
-      const { log, visible, attached } = await progress.race(result.evaluate(r => ({ log: r.log, visible: r.visible, attached: r.attached })));
-      if (log)
-        progress.log(log);
-      const success = { attached, detached: !attached, visible, hidden: !visible }[state];
-      if (!success) {
+        const result = await progress.race(
+          resolved.injected.evaluateHandle(
+            (injected, { info, root }) => {
+              if (root && !root.isConnected)
+                throw injected.createStacklessError(
+                  "Element is not attached to the DOM",
+                );
+              const elements = injected.querySelectorAll(
+                info.parsed,
+                root || document,
+              );
+              const element: Element | undefined = elements[0];
+              const visible = element
+                ? injected.utils.isElementVisible(element)
+                : false;
+              let log = "";
+              if (elements.length > 1) {
+                if (info.strict)
+                  throw injected.strictModeViolationError(
+                    info.parsed,
+                    elements,
+                  );
+                log = `  locator resolved to ${elements.length} elements. Proceeding with the first one: ${injected.previewNode(elements[0])}`;
+              } else if (element) {
+                log = `  locator resolved to ${visible ? "visible" : "hidden"} ${injected.previewNode(element)}`;
+              }
+              injected.checkDeprecatedSelectorUsage(info.parsed, elements);
+              return { log, element, visible, attached: !!element };
+            },
+            {
+              info: resolved.info,
+              root: resolved.frame === this ? scope : undefined,
+            },
+          ),
+        );
+        const { log, visible, attached } = await progress.race(
+          result.evaluate((r) => ({
+            log: r.log,
+            visible: r.visible,
+            attached: r.attached,
+          })),
+        );
+        if (log) progress.log(log);
+        const success = {
+          attached,
+          detached: !attached,
+          visible,
+          hidden: !visible,
+        }[state];
+        if (!success) {
+          result.dispose();
+          return continuePolling;
+        }
+        if (options.omitReturnValue) {
+          result.dispose();
+          return null;
+        }
+        const element =
+          state === "attached" || state === "visible"
+            ? await progress.race(result.evaluateHandle((r) => r.element))
+            : null;
         result.dispose();
-        return continuePolling;
-      }
-      if (options.omitReturnValue) {
-        result.dispose();
-        return null;
-      }
-      const element = state === 'attached' || state === 'visible' ? await progress.race(result.evaluateHandle(r => r.element)) : null;
-      result.dispose();
-      if (!element)
-        return null;
-      if ((options as any).__testHookBeforeAdoptNode)
-        await progress.race((options as any).__testHookBeforeAdoptNode());
-      try {
-        const mainContext = await progress.race(resolved.frame._mainContext());
-        return await progress.race(element._adoptTo(mainContext));
-      } catch (e) {
-        return continuePolling;
-      }
-    });
-    return scope ? scope._context._raceAgainstContextDestroyed(promise) : promise;
+        if (!element) return null;
+        if ((options as any).__testHookBeforeAdoptNode)
+          await progress.race((options as any).__testHookBeforeAdoptNode());
+        try {
+          const mainContext = await progress.race(
+            resolved.frame._mainContext(),
+          );
+          return await progress.race(element._adoptTo(mainContext));
+        } catch (e) {
+          return continuePolling;
+        }
+      },
+    );
+    return scope
+      ? scope._context._raceAgainstContextDestroyed(promise)
+      : promise;
   }
 
-  async dispatchEvent(progress: Progress, selector: string, type: string, eventInit: Object = {}, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<void> {
-    await this._callOnElementOnceMatches(progress, selector, (injectedScript, element, data) => {
-      injectedScript.dispatchEvent(element, data.type, data.eventInit);
-    }, { type, eventInit }, { mainWorld: true, ...options }, scope);
+  async dispatchEvent(
+    progress: Progress,
+    selector: string,
+    type: string,
+    eventInit: Object = {},
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<void> {
+    await this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injectedScript, element, data) => {
+        injectedScript.dispatchEvent(element, data.type, data.eventInit);
+      },
+      { type, eventInit },
+      { mainWorld: true, ...options },
+      scope,
+    );
   }
 
-  async evalOnSelector(selector: string, strict: boolean, expression: string, isFunction: boolean | undefined, arg: any, scope?: dom.ElementHandle): Promise<any> {
+  async evalOnSelector(
+    selector: string,
+    strict: boolean,
+    expression: string,
+    isFunction: boolean | undefined,
+    arg: any,
+    scope?: dom.ElementHandle,
+  ): Promise<any> {
     const handle = await this.selectors.query(selector, { strict }, scope);
     if (!handle)
       throw new Error(`Failed to find element matching selector "${selector}"`);
-    const result = await handle.evaluateExpression(expression, { isFunction }, arg);
+    const result = await handle.evaluateExpression(
+      expression,
+      { isFunction },
+      arg,
+    );
     handle.dispose();
     return result;
   }
 
-  async evalOnSelectorAll(selector: string, expression: string, isFunction: boolean | undefined, arg: any, scope?: dom.ElementHandle): Promise<any> {
-    const arrayHandle = await this.selectors.queryArrayInMainWorld(selector, scope);
-    const result = await arrayHandle.evaluateExpression(expression, { isFunction }, arg);
+  async evalOnSelectorAll(
+    selector: string,
+    expression: string,
+    isFunction: boolean | undefined,
+    arg: any,
+    scope?: dom.ElementHandle,
+  ): Promise<any> {
+    const arrayHandle = await this.selectors.queryArrayInMainWorld(
+      selector,
+      scope,
+    );
+    const result = await arrayHandle.evaluateExpression(
+      expression,
+      { isFunction },
+      arg,
+    );
     arrayHandle.dispose();
     return result;
   }
 
-  async maskSelectors(selectors: ParsedSelector[], color: string): Promise<void> {
+  async maskSelectors(
+    selectors: ParsedSelector[],
+    color: string,
+  ): Promise<void> {
     const context = await this._utilityContext();
     const injectedScript = await context.injectedScript();
-    await injectedScript.evaluate((injected, { parsed, color }) => {
-      injected.maskSelectors(parsed, color);
-    }, { parsed: selectors, color: color });
+    await injectedScript.evaluate(
+      (injected, { parsed, color }) => {
+        injected.maskSelectors(parsed, color);
+      },
+      { parsed: selectors, color: color },
+    );
   }
 
-  async querySelectorAll(selector: string): Promise<dom.ElementHandle<Element>[]> {
+  async querySelectorAll(
+    selector: string,
+  ): Promise<dom.ElementHandle<Element>[]> {
     return this.selectors.queryAll(selector);
   }
 
@@ -862,8 +1133,7 @@ export class Frame extends SdkObject<FrameEventMap> {
     try {
       return await this.selectors.queryCount(selector, options);
     } catch (e) {
-      if (this.isNonRetriableError(e))
-        throw e;
+      if (this.isNonRetriableError(e)) throw e;
       return 0;
     }
   }
@@ -872,7 +1142,7 @@ export class Frame extends SdkObject<FrameEventMap> {
     try {
       const context = await this._utilityContext();
       return await context.evaluate(() => {
-        let retVal = '';
+        let retVal = "";
         if (document.doctype)
           retVal = new XMLSerializer().serializeToString(document.doctype);
         if (document.documentElement)
@@ -880,16 +1150,22 @@ export class Frame extends SdkObject<FrameEventMap> {
         return retVal;
       });
     } catch (e) {
-      if (this.isNonRetriableError(e))
-        throw e;
-      throw new Error(`Unable to retrieve content because the page is navigating and changing the content.`);
+      if (this.isNonRetriableError(e)) throw e;
+      throw new Error(
+        `Unable to retrieve content because the page is navigating and changing the content.`,
+      );
     }
   }
 
-  async setContent(progress: Progress, html: string, options: types.NavigateOptions): Promise<void> {
+  async setContent(
+    progress: Progress,
+    html: string,
+    options: types.NavigateOptions,
+  ): Promise<void> {
     const tag = `--playwright--set--content--${this._id}--${++this._setContentCounter}--`;
     await this.raceNavigationAction(progress, async () => {
-      const waitUntil = options.waitUntil === undefined ? 'load' : options.waitUntil;
+      const waitUntil =
+        options.waitUntil === undefined ? "load" : options.waitUntil;
       progress.log(`setting frame content, waiting until "${waitUntil}"`);
       const context = await progress.race(this._utilityContext());
       const tagPromise = new ManualPromise<void>();
@@ -898,13 +1174,20 @@ export class Frame extends SdkObject<FrameEventMap> {
         this._onClearLifecycle();
         tagPromise.resolve();
       });
-      const lifecyclePromise = progress.race(tagPromise).then(() => this.waitForLoadState(progress, waitUntil));
-      const contentPromise = progress.race(context.evaluate(({ html, tag }) => {
-        document.open();
-        console.debug(tag);  // eslint-disable-line no-console
-        document.write(html);
-        document.close();
-      }, { html, tag }));
+      const lifecyclePromise = progress
+        .race(tagPromise)
+        .then(() => this.waitForLoadState(progress, waitUntil));
+      const contentPromise = progress.race(
+        context.evaluate(
+          ({ html, tag }) => {
+            document.open();
+            console.debug(tag); // eslint-disable-line no-console
+            document.write(html);
+            document.close();
+          },
+          { html, tag },
+        ),
+      );
       await Promise.all([contentPromise, lifecyclePromise]);
       return null;
     }).finally(() => {
@@ -913,7 +1196,7 @@ export class Frame extends SdkObject<FrameEventMap> {
   }
 
   name(): string {
-    return this._name || '';
+    return this._name || "";
   }
 
   url(): string {
@@ -921,8 +1204,7 @@ export class Frame extends SdkObject<FrameEventMap> {
   }
 
   origin(): string | undefined {
-    if (!this._url.startsWith('http'))
-      return;
+    if (!this._url.startsWith("http")) return;
     return network.parseURL(this._url)?.origin;
   }
 
@@ -934,24 +1216,41 @@ export class Frame extends SdkObject<FrameEventMap> {
     return Array.from(this._childFrames);
   }
 
+  async operateByAriaRef(params: any) {
+    const context = await this._utilityContext();
+
+    (await context.injectedScript()).evaluate(
+      (inj, { ref, action }) => {
+        inj.operateByAriaRef(ref, action);
+      },
+      { ref: params.ref, action: params.action },
+    );
+    return { value: "ref operated" };
+  }
+
   async addScriptTag(params: {
-    url?: string,
-    content?: string,
-    type?: string,
+    url?: string;
+    content?: string;
+    type?: string;
   }): Promise<dom.ElementHandle> {
-    const {
-      url = null,
-      content = null,
-      type = ''
-    } = params;
+    const { url = null, content = null, type = "" } = params;
     if (!url && !content)
-      throw new Error('Provide an object with a `url`, `path` or `content` property');
+      throw new Error(
+        "Provide an object with a `url`, `path` or `content` property",
+      );
 
     const context = await this._mainContext();
     return this._raceWithCSPError(async () => {
       if (url !== null)
-        return (await context.evaluateHandle(addScriptUrl, { url, type })).asElement()!;
-      const result = (await context.evaluateHandle(addScriptContent, { content: content!, type })).asElement()!;
+        return (
+          await context.evaluateHandle(addScriptUrl, { url, type })
+        ).asElement()!;
+      const result = (
+        await context.evaluateHandle(addScriptContent, {
+          content: content!,
+          type,
+        })
+      ).asElement()!;
       // Another round trip to the browser to ensure that we receive CSP error messages
       // (if any) logged asynchronously in a separate task on the content main thread.
       if (this._page.delegate.cspErrorsAsynchronousForInlineScripts)
@@ -959,51 +1258,64 @@ export class Frame extends SdkObject<FrameEventMap> {
       return result;
     });
 
-    async function addScriptUrl(params: { url: string, type: string }): Promise<HTMLElement> {
-      const script = document.createElement('script');
+    async function addScriptUrl(params: {
+      url: string;
+      type: string;
+    }): Promise<HTMLElement> {
+      const script = document.createElement("script");
       script.src = params.url;
-      if (params.type)
-        script.type = params.type;
+      if (params.type) script.type = params.type;
       const promise = new Promise((res, rej) => {
         script.onload = res;
-        script.onerror = e => rej(typeof e === 'string' ? new Error(e) : new Error(`Failed to load script at ${script.src}`));
+        script.onerror = (e) =>
+          rej(
+            typeof e === "string"
+              ? new Error(e)
+              : new Error(`Failed to load script at ${script.src}`),
+          );
       });
       document.head.appendChild(script);
       await promise;
       return script;
     }
 
-    function addScriptContent(params: { content: string, type: string }): HTMLElement {
-      const script = document.createElement('script');
-      script.type = params.type || 'text/javascript';
+    function addScriptContent(params: {
+      content: string;
+      type: string;
+    }): HTMLElement {
+      const script = document.createElement("script");
+      script.type = params.type || "text/javascript";
       script.text = params.content;
       let error = null;
-      script.onerror = e => error = e;
+      script.onerror = (e) => (error = e);
       document.head.appendChild(script);
-      if (error)
-        throw error;
+      if (error) throw error;
       return script;
     }
   }
 
-  async addStyleTag(params: { url?: string, content?: string }): Promise<dom.ElementHandle> {
-    const {
-      url = null,
-      content = null
-    } = params;
+  async addStyleTag(params: {
+    url?: string;
+    content?: string;
+  }): Promise<dom.ElementHandle> {
+    const { url = null, content = null } = params;
     if (!url && !content)
-      throw new Error('Provide an object with a `url`, `path` or `content` property');
+      throw new Error(
+        "Provide an object with a `url`, `path` or `content` property",
+      );
 
     const context = await this._mainContext();
     return this._raceWithCSPError(async () => {
       if (url !== null)
         return (await context.evaluateHandle(addStyleUrl, url)).asElement()!;
-      return (await context.evaluateHandle(addStyleContent, content!)).asElement()!;
+      return (
+        await context.evaluateHandle(addStyleContent, content!)
+      ).asElement()!;
     });
 
     async function addStyleUrl(url: string): Promise<HTMLElement> {
-      const link = document.createElement('link');
-      link.rel = 'stylesheet';
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
       link.href = url;
       const promise = new Promise((res, rej) => {
         link.onload = res;
@@ -1015,8 +1327,8 @@ export class Frame extends SdkObject<FrameEventMap> {
     }
 
     async function addStyleContent(content: string): Promise<HTMLElement> {
-      const style = document.createElement('style');
-      style.type = 'text/css';
+      const style = document.createElement("style");
+      style.type = "text/css";
       style.appendChild(document.createTextNode(content));
       const promise = new Promise((res, rej) => {
         style.onload = res;
@@ -1028,33 +1340,48 @@ export class Frame extends SdkObject<FrameEventMap> {
     }
   }
 
-  private async _raceWithCSPError(func: () => Promise<dom.ElementHandle>): Promise<dom.ElementHandle> {
+  private async _raceWithCSPError(
+    func: () => Promise<dom.ElementHandle>,
+  ): Promise<dom.ElementHandle> {
     const listeners: RegisteredListener[] = [];
     let result: dom.ElementHandle;
     let error: Error | undefined;
     let cspMessage: ConsoleMessage | undefined;
-    const actionPromise = func().then(r => result = r).catch(e => error = e);
-    const errorPromise = new Promise<void>(resolve => {
-      listeners.push(eventsHelper.addEventListener(this._page.browserContext, BrowserContext.Events.Console, (message: ConsoleMessage) => {
-        if (message.page() !== this._page || message.type() !== 'error')
-          return;
-        if (message.text().includes('Content-Security-Policy') || message.text().includes('Content Security Policy')) {
-          cspMessage = message;
-          resolve();
-        }
-      }));
+    const actionPromise = func()
+      .then((r) => (result = r))
+      .catch((e) => (error = e));
+    const errorPromise = new Promise<void>((resolve) => {
+      listeners.push(
+        eventsHelper.addEventListener(
+          this._page.browserContext,
+          BrowserContext.Events.Console,
+          (message: ConsoleMessage) => {
+            if (message.page() !== this._page || message.type() !== "error")
+              return;
+            if (
+              message.text().includes("Content-Security-Policy") ||
+              message.text().includes("Content Security Policy")
+            ) {
+              cspMessage = message;
+              resolve();
+            }
+          },
+        ),
+      );
     });
     await Promise.race([actionPromise, errorPromise]);
     eventsHelper.removeEventListeners(listeners);
-    if (cspMessage)
-      throw new Error(cspMessage.text());
-    if (error)
-      throw error;
+    if (cspMessage) throw new Error(cspMessage.text());
+    if (error) throw error;
     return result!;
   }
 
-  async retryWithProgressAndTimeouts<R>(progress: Progress, timeouts: number[], action: (continuePolling: symbol) => Promise<R | symbol>): Promise<R> {
-    const continuePolling = Symbol('continuePolling');
+  async retryWithProgressAndTimeouts<R>(
+    progress: Progress,
+    timeouts: number[],
+    action: (continuePolling: symbol) => Promise<R | symbol>,
+  ): Promise<R> {
+    const continuePolling = Symbol("continuePolling");
     timeouts = [0, ...timeouts];
     let timeoutIndex = 0;
     while (true) {
@@ -1062,28 +1389,27 @@ export class Frame extends SdkObject<FrameEventMap> {
       if (timeout) {
         // Make sure we react immediately upon page close or frame detach.
         // We need this to show expected/received values in time.
-        const actionPromise = new Promise(f => setTimeout(f, timeout));
-        await progress.race(LongStandingScope.raceMultiple([
-          this._page.openScope,
-          this._detachedScope,
-        ], actionPromise));
+        const actionPromise = new Promise((f) => setTimeout(f, timeout));
+        await progress.race(
+          LongStandingScope.raceMultiple(
+            [this._page.openScope, this._detachedScope],
+            actionPromise,
+          ),
+        );
       }
       try {
         const result = await action(continuePolling);
-        if (result === continuePolling)
-          continue;
+        if (result === continuePolling) continue;
         return result as R;
       } catch (e) {
-        if (this.isNonRetriableError(e))
-          throw e;
+        if (this.isNonRetriableError(e)) throw e;
         continue;
       }
     }
   }
 
   isNonRetriableError(e: Error) {
-    if (isAbortError(e))
-      return true;
+    if (isAbortError(e)) return true;
     // Always fail on JavaScript errors or when the main connection is closed.
     if (js.isJavaScriptErrorInEvaluate(e) || isSessionClosedError(e))
       return true;
@@ -1091,8 +1417,7 @@ export class Frame extends SdkObject<FrameEventMap> {
     if (dom.isNonRecoverableDOMError(e) || isInvalidSelectorError(e))
       return true;
     // If the call is made on the detached frame - throw.
-    if (this.isDetached())
-      return true;
+    if (this.isDetached()) return true;
     // Retry upon all other errors.
     return false;
   }
@@ -1100,128 +1425,287 @@ export class Frame extends SdkObject<FrameEventMap> {
   private async _retryWithProgressIfNotConnected<R>(
     progress: Progress,
     selector: string,
-    options: { strict?: boolean, noAutoWaiting?: boolean, force?: boolean, performActionPreChecks?: boolean },
-    action: (handle: dom.ElementHandle<Element>) => Promise<R | 'error:notconnected'>): Promise<R> {
+    options: {
+      strict?: boolean;
+      noAutoWaiting?: boolean;
+      force?: boolean;
+      performActionPreChecks?: boolean;
+    },
+    action: (
+      handle: dom.ElementHandle<Element>,
+    ) => Promise<R | "error:notconnected">,
+  ): Promise<R> {
     progress.log(`waiting for ${this._asLocator(selector)}`);
-    const noAutoWaiting = (options as any).__testHookNoAutoWaiting ?? options.noAutoWaiting;
-    const performActionPreChecks = (options.performActionPreChecks ?? !options.force) && !noAutoWaiting;
-    return this.retryWithProgressAndTimeouts(progress, [0, 20, 50, 100, 100, 500], async continuePolling => {
-      if (performActionPreChecks)
-        await this._page.performActionPreChecks(progress);
+    const noAutoWaiting =
+      (options as any).__testHookNoAutoWaiting ?? options.noAutoWaiting;
+    const performActionPreChecks =
+      (options.performActionPreChecks ?? !options.force) && !noAutoWaiting;
+    return this.retryWithProgressAndTimeouts(
+      progress,
+      [0, 20, 50, 100, 100, 500],
+      async (continuePolling) => {
+        if (performActionPreChecks)
+          await this._page.performActionPreChecks(progress);
 
-      const resolved = await progress.race(this.selectors.resolveInjectedForSelector(selector, { strict: options.strict }));
-      if (!resolved) {
-        if (noAutoWaiting)
-          throw new dom.NonRecoverableDOMError('Element(s) not found');
-        return continuePolling;
-      }
-      const result = await progress.race(resolved.injected.evaluateHandle((injected, { info, callId }) => {
-        const elements = injected.querySelectorAll(info.parsed, document);
-        if (callId)
-          injected.markTargetElements(new Set(elements), callId);
-        const element = elements[0] as Element | undefined;
-        let log = '';
-        if (elements.length > 1) {
-          if (info.strict)
-            throw injected.strictModeViolationError(info.parsed, elements);
-          log = `  locator resolved to ${elements.length} elements. Proceeding with the first one: ${injected.previewNode(elements[0])}`;
-        } else if (element) {
-          log = `  locator resolved to ${injected.previewNode(element)}`;
-        }
-        injected.checkDeprecatedSelectorUsage(info.parsed, elements);
-        return { log, success: !!element, element };
-      }, { info: resolved.info, callId: progress.metadata.id }));
-      const { log, success } = await progress.race(result.evaluate(r => ({ log: r.log, success: r.success })));
-      if (log)
-        progress.log(log);
-      if (!success) {
-        if (noAutoWaiting)
-          throw new dom.NonRecoverableDOMError('Element(s) not found');
-        result.dispose();
-        return continuePolling;
-      }
-      const element = await progress.race(result.evaluateHandle(r => r.element)) as dom.ElementHandle<Element>;
-      result.dispose();
-      try {
-        const result = await action(element);
-        if (result === 'error:notconnected') {
+        const resolved = await progress.race(
+          this.selectors.resolveInjectedForSelector(selector, {
+            strict: options.strict,
+          }),
+        );
+        if (!resolved) {
           if (noAutoWaiting)
-            throw new dom.NonRecoverableDOMError('Element is not attached to the DOM');
-          progress.log('element was detached from the DOM, retrying');
+            throw new dom.NonRecoverableDOMError("Element(s) not found");
           return continuePolling;
         }
-        return result;
-      } finally {
-        element?.dispose();
-      }
-    });
+        const result = await progress.race(
+          resolved.injected.evaluateHandle(
+            (injected, { info, callId }) => {
+              const elements = injected.querySelectorAll(info.parsed, document);
+              if (callId)
+                injected.markTargetElements(new Set(elements), callId);
+              const element = elements[0] as Element | undefined;
+              let log = "";
+              if (elements.length > 1) {
+                if (info.strict)
+                  throw injected.strictModeViolationError(
+                    info.parsed,
+                    elements,
+                  );
+                log = `  locator resolved to ${elements.length} elements. Proceeding with the first one: ${injected.previewNode(elements[0])}`;
+              } else if (element) {
+                log = `  locator resolved to ${injected.previewNode(element)}`;
+              }
+              injected.checkDeprecatedSelectorUsage(info.parsed, elements);
+              return { log, success: !!element, element };
+            },
+            { info: resolved.info, callId: progress.metadata.id },
+          ),
+        );
+        const { log, success } = await progress.race(
+          result.evaluate((r) => ({ log: r.log, success: r.success })),
+        );
+        if (log) progress.log(log);
+        if (!success) {
+          if (noAutoWaiting)
+            throw new dom.NonRecoverableDOMError("Element(s) not found");
+          result.dispose();
+          return continuePolling;
+        }
+        const element = (await progress.race(
+          result.evaluateHandle((r) => r.element),
+        )) as dom.ElementHandle<Element>;
+        result.dispose();
+        try {
+          const result = await action(element);
+          if (result === "error:notconnected") {
+            if (noAutoWaiting)
+              throw new dom.NonRecoverableDOMError(
+                "Element is not attached to the DOM",
+              );
+            progress.log("element was detached from the DOM, retrying");
+            return continuePolling;
+          }
+          return result;
+        } finally {
+          element?.dispose();
+        }
+      },
+    );
   }
 
-  async rafrafTimeoutScreenshotElementWithProgress(progress: Progress, selector: string, timeout: number, options: ScreenshotOptions): Promise<Buffer> {
-    return await this._retryWithProgressIfNotConnected(progress, selector, { strict: true, performActionPreChecks: true }, async handle => {
-      await handle._frame.rafrafTimeout(progress, timeout);
-      return await this._page.screenshotter.screenshotElement(progress, handle, options);
-    });
+  async rafrafTimeoutScreenshotElementWithProgress(
+    progress: Progress,
+    selector: string,
+    timeout: number,
+    options: ScreenshotOptions,
+  ): Promise<Buffer> {
+    return await this._retryWithProgressIfNotConnected(
+      progress,
+      selector,
+      { strict: true, performActionPreChecks: true },
+      async (handle) => {
+        await handle._frame.rafrafTimeout(progress, timeout);
+        return await this._page.screenshotter.screenshotElement(
+          progress,
+          handle,
+          options,
+        );
+      },
+    );
   }
 
-  async click(progress: Progress, selector: string, options: { noWaitAfter?: boolean } & types.MouseClickOptions & types.PointerActionWaitOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._click(progress, { ...options, waitAfter: !options.noWaitAfter })));
+  async click(
+    progress: Progress,
+    selector: string,
+    options: { noWaitAfter?: boolean } & types.MouseClickOptions &
+      types.PointerActionWaitOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) =>
+          handle._click(progress, {
+            ...options,
+            waitAfter: !options.noWaitAfter,
+          }),
+      ),
+    );
   }
 
-  async dblclick(progress: Progress, selector: string, options: types.MouseMultiClickOptions & types.PointerActionWaitOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._dblclick(progress, options)));
+  async dblclick(
+    progress: Progress,
+    selector: string,
+    options: types.MouseMultiClickOptions & types.PointerActionWaitOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._dblclick(progress, options),
+      ),
+    );
   }
 
-  async dragAndDrop(progress: Progress, source: string, target: string, options: types.DragActionOptions & types.PointerActionWaitOptions) {
-    dom.assertDone(await this._retryWithProgressIfNotConnected(progress, source, options, async handle => {
-      return handle._retryPointerAction(progress, 'move and down', false, async point => {
-        await this._page.mouse.move(progress, point.x, point.y);
-        await this._page.mouse.down(progress);
-      }, {
-        ...options,
-        waitAfter: 'disabled',
-        position: options.sourcePosition,
-      });
-    }));
+  async dragAndDrop(
+    progress: Progress,
+    source: string,
+    target: string,
+    options: types.DragActionOptions & types.PointerActionWaitOptions,
+  ) {
+    dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        source,
+        options,
+        async (handle) => {
+          return handle._retryPointerAction(
+            progress,
+            "move and down",
+            false,
+            async (point) => {
+              await this._page.mouse.move(progress, point.x, point.y);
+              await this._page.mouse.down(progress);
+            },
+            {
+              ...options,
+              waitAfter: "disabled",
+              position: options.sourcePosition,
+            },
+          );
+        },
+      ),
+    );
     // Note: do not perform locator handlers checkpoint to avoid moving the mouse in the middle of a drag operation.
-    dom.assertDone(await this._retryWithProgressIfNotConnected(progress, target, { ...options, performActionPreChecks: false }, async handle => {
-      return handle._retryPointerAction(progress, 'move and up', false, async point => {
-        await this._page.mouse.move(progress, point.x, point.y, { steps: options.steps });
-        await this._page.mouse.up(progress);
-      }, {
-        ...options,
-        waitAfter: 'disabled',
-        position: options.targetPosition,
-      });
-    }));
+    dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        target,
+        { ...options, performActionPreChecks: false },
+        async (handle) => {
+          return handle._retryPointerAction(
+            progress,
+            "move and up",
+            false,
+            async (point) => {
+              await this._page.mouse.move(progress, point.x, point.y, {
+                steps: options.steps,
+              });
+              await this._page.mouse.up(progress);
+            },
+            {
+              ...options,
+              waitAfter: "disabled",
+              position: options.targetPosition,
+            },
+          );
+        },
+      ),
+    );
   }
 
-  async tap(progress: Progress, selector: string, options: types.PointerActionWaitOptions) {
+  async tap(
+    progress: Progress,
+    selector: string,
+    options: types.PointerActionWaitOptions,
+  ) {
     if (!this._page.browserContext._options.hasTouch)
-      throw new Error('The page does not support tap. Use hasTouch context option to enable touch support.');
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._tap(progress, options)));
+      throw new Error(
+        "The page does not support tap. Use hasTouch context option to enable touch support.",
+      );
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._tap(progress, options),
+      ),
+    );
   }
 
-  async fill(progress: Progress, selector: string, value: string, options: types.CommonActionOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._fill(progress, value, options)));
+  async fill(
+    progress: Progress,
+    selector: string,
+    value: string,
+    options: types.CommonActionOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._fill(progress, value, options),
+      ),
+    );
   }
 
-  async focus(progress: Progress, selector: string, options: types.StrictOptions & { noAutoWaiting?: boolean }) {
-    dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._focus(progress)));
+  async focus(
+    progress: Progress,
+    selector: string,
+    options: types.StrictOptions & { noAutoWaiting?: boolean },
+  ) {
+    dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._focus(progress),
+      ),
+    );
   }
 
-  async blur(progress: Progress, selector: string, options: types.StrictOptions & { noAutoWaiting?: boolean }) {
-    dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._blur(progress)));
+  async blur(
+    progress: Progress,
+    selector: string,
+    options: types.StrictOptions & { noAutoWaiting?: boolean },
+  ) {
+    dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._blur(progress),
+      ),
+    );
   }
 
-  async resolveSelector(progress: Progress, selector: string, options: { mainWorld?: boolean } = {}): Promise<{ resolvedSelector: string }> {
-    const element = await progress.race(this.selectors.query(selector, options));
-    if (!element)
-      throw new Error(`No element matching ${selector}`);
+  async resolveSelector(
+    progress: Progress,
+    selector: string,
+    options: { mainWorld?: boolean } = {},
+  ): Promise<{ resolvedSelector: string }> {
+    const element = await progress.race(
+      this.selectors.query(selector, options),
+    );
+    if (!element) throw new Error(`No element matching ${selector}`);
 
-    const generated = await progress.race(element.evaluateInUtility(async ([injected, node]) => {
-      return injected.generateSelectorSimple(node as unknown as Element);
-    }, {}));
+    const generated = await progress.race(
+      element.evaluateInUtility(async ([injected, node]) => {
+        return injected.generateSelectorSimple(node as unknown as Element);
+      }, {}),
+    );
     if (!generated)
       throw new Error(`Unable to generate locator for ${selector}`);
 
@@ -1230,164 +1714,402 @@ export class Frame extends SdkObject<FrameEventMap> {
     while (frame?.parentFrame()) {
       const frameElement = await progress.race(frame.frameElement());
       if (frameElement) {
-        const generated = await progress.race(frameElement.evaluateInUtility(async ([injected, node]) => {
-          return injected.generateSelectorSimple(node as unknown as Element);
-        }, {}));
+        const generated = await progress.race(
+          frameElement.evaluateInUtility(async ([injected, node]) => {
+            return injected.generateSelectorSimple(node as unknown as Element);
+          }, {}),
+        );
         frameElement.dispose();
-        if (generated === 'error:notconnected' || !generated)
+        if (generated === "error:notconnected" || !generated)
           throw new Error(`Unable to generate locator for ${selector}`);
         result.push(generated);
       }
       frame = frame.parentFrame();
     }
-    const resolvedSelector = result.reverse().join(' >> internal:control=enter-frame >> ');
+    const resolvedSelector = result
+      .reverse()
+      .join(" >> internal:control=enter-frame >> ");
     return { resolvedSelector };
   }
 
-  async textContent(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<string | null> {
-    return this._callOnElementOnceMatches(progress, selector, (injected, element) => element.textContent, undefined, options, scope);
+  async textContent(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<string | null> {
+    return this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injected, element) => element.textContent,
+      undefined,
+      options,
+      scope,
+    );
   }
 
-  async innerText(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<string> {
-    return this._callOnElementOnceMatches(progress, selector, (injectedScript, element) => {
-      if (element.namespaceURI !== 'http://www.w3.org/1999/xhtml')
-        throw injectedScript.createStacklessError('Node is not an HTMLElement');
-      return (element as HTMLElement).innerText;
-    }, undefined, options, scope);
+  async innerText(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<string> {
+    return this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injectedScript, element) => {
+        if (element.namespaceURI !== "http://www.w3.org/1999/xhtml")
+          throw injectedScript.createStacklessError(
+            "Node is not an HTMLElement",
+          );
+        return (element as HTMLElement).innerText;
+      },
+      undefined,
+      options,
+      scope,
+    );
   }
 
-  async innerHTML(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<string> {
-    return this._callOnElementOnceMatches(progress, selector, (injected, element) => element.innerHTML, undefined, options, scope);
+  async innerHTML(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<string> {
+    return this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injected, element) => element.innerHTML,
+      undefined,
+      options,
+      scope,
+    );
   }
 
-  async getAttribute(progress: Progress, selector: string, name: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<string | null> {
-    return this._callOnElementOnceMatches(progress, selector, (injected, element, data) => element.getAttribute(data.name), { name }, options, scope);
+  async getAttribute(
+    progress: Progress,
+    selector: string,
+    name: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<string | null> {
+    return this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injected, element, data) => element.getAttribute(data.name),
+      { name },
+      options,
+      scope,
+    );
   }
 
-  async inputValue(progress: Progress, selector: string, options: types.StrictOptions, scope?: dom.ElementHandle): Promise<string> {
-    return this._callOnElementOnceMatches(progress, selector, (injectedScript, node) => {
-      const element = injectedScript.retarget(node, 'follow-label');
-      if (!element || (element.nodeName !== 'INPUT' && element.nodeName !== 'TEXTAREA' && element.nodeName !== 'SELECT'))
-        throw injectedScript.createStacklessError('Node is not an <input>, <textarea> or <select> element');
-      return (element as any).value;
-    }, undefined, options, scope);
+  async inputValue(
+    progress: Progress,
+    selector: string,
+    options: types.StrictOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<string> {
+    return this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injectedScript, node) => {
+        const element = injectedScript.retarget(node, "follow-label");
+        if (
+          !element ||
+          (element.nodeName !== "INPUT" &&
+            element.nodeName !== "TEXTAREA" &&
+            element.nodeName !== "SELECT")
+        )
+          throw injectedScript.createStacklessError(
+            "Node is not an <input>, <textarea> or <select> element",
+          );
+        return (element as any).value;
+      },
+      undefined,
+      options,
+      scope,
+    );
   }
 
   async highlight(progress: Progress, selector: string) {
-    const resolved = await progress.race(this.selectors.resolveInjectedForSelector(selector));
-    if (!resolved)
-      return;
-    return await progress.race(resolved.injected.evaluate((injected, { info }) => {
-      return injected.highlight(info.parsed);
-    }, { info: resolved.info }));
+    const resolved = await progress.race(
+      this.selectors.resolveInjectedForSelector(selector),
+    );
+    if (!resolved) return;
+    return await progress.race(
+      resolved.injected.evaluate(
+        (injected, { info }) => {
+          return injected.highlight(info.parsed);
+        },
+        { info: resolved.info },
+      ),
+    );
   }
 
   async hideHighlight() {
     return this.raceAgainstEvaluationStallingEvents(async () => {
       const context = await this._utilityContext();
       const injectedScript = await context.injectedScript();
-      return await injectedScript.evaluate(injected => {
+      return await injectedScript.evaluate((injected) => {
         return injected.hideHighlight();
       });
     });
   }
 
-  private async _elementState(progress: Progress, selector: string, state: ElementStateWithoutStable, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<boolean> {
-    const result = await this._callOnElementOnceMatches(progress, selector, (injected, element, data) => {
-      return injected.elementState(element, data.state);
-    }, { state }, options, scope);
-    if (result.received === 'error:notconnected')
+  private async _elementState(
+    progress: Progress,
+    selector: string,
+    state: ElementStateWithoutStable,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
+    const result = await this._callOnElementOnceMatches(
+      progress,
+      selector,
+      (injected, element, data) => {
+        return injected.elementState(element, data.state);
+      },
+      { state },
+      options,
+      scope,
+    );
+    if (result.received === "error:notconnected")
       dom.throwElementIsNotAttached();
     return result.matches;
   }
 
-  async isVisible(progress: Progress, selector: string, options: types.StrictOptions = {}, scope?: dom.ElementHandle): Promise<boolean> {
+  async isVisible(
+    progress: Progress,
+    selector: string,
+    options: types.StrictOptions = {},
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
     progress.log(`  checking visibility of ${this._asLocator(selector)}`);
     return await this.isVisibleInternal(progress, selector, options, scope);
   }
 
-  async isVisibleInternal(progress: Progress, selector: string, options: types.StrictOptions = {}, scope?: dom.ElementHandle): Promise<boolean> {
+  async isVisibleInternal(
+    progress: Progress,
+    selector: string,
+    options: types.StrictOptions = {},
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
     try {
-      const resolved = await progress.race(this.selectors.resolveInjectedForSelector(selector, options, scope));
-      if (!resolved)
-        return false;
-      return await progress.race(resolved.injected.evaluate((injected, { info, root }) => {
-        const element = injected.querySelector(info.parsed, root || document, info.strict);
-        const state = element ? injected.elementState(element, 'visible') : { matches: false, received: 'error:notconnected' };
-        return state.matches;
-      }, { info: resolved.info, root: resolved.frame === this ? scope : undefined }));
+      const resolved = await progress.race(
+        this.selectors.resolveInjectedForSelector(selector, options, scope),
+      );
+      if (!resolved) return false;
+      return await progress.race(
+        resolved.injected.evaluate(
+          (injected, { info, root }) => {
+            const element = injected.querySelector(
+              info.parsed,
+              root || document,
+              info.strict,
+            );
+            const state = element
+              ? injected.elementState(element, "visible")
+              : { matches: false, received: "error:notconnected" };
+            return state.matches;
+          },
+          {
+            info: resolved.info,
+            root: resolved.frame === this ? scope : undefined,
+          },
+        ),
+      );
     } catch (e) {
-      if (this.isNonRetriableError(e))
-        throw e;
+      if (this.isNonRetriableError(e)) throw e;
       return false;
     }
   }
 
-  async isHidden(progress: Progress, selector: string, options: types.StrictOptions = {}, scope?: dom.ElementHandle): Promise<boolean> {
+  async isHidden(
+    progress: Progress,
+    selector: string,
+    options: types.StrictOptions = {},
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
     return !(await this.isVisible(progress, selector, options, scope));
   }
 
-  async isDisabled(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<boolean> {
-    return this._elementState(progress, selector, 'disabled', options, scope);
+  async isDisabled(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
+    return this._elementState(progress, selector, "disabled", options, scope);
   }
 
-  async isEnabled(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<boolean> {
-    return this._elementState(progress, selector, 'enabled', options, scope);
+  async isEnabled(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
+    return this._elementState(progress, selector, "enabled", options, scope);
   }
 
-  async isEditable(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<boolean> {
-    return this._elementState(progress, selector, 'editable', options, scope);
+  async isEditable(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
+    return this._elementState(progress, selector, "editable", options, scope);
   }
 
-  async isChecked(progress: Progress, selector: string, options: types.QueryOnSelectorOptions, scope?: dom.ElementHandle): Promise<boolean> {
-    return this._elementState(progress, selector, 'checked', options, scope);
+  async isChecked(
+    progress: Progress,
+    selector: string,
+    options: types.QueryOnSelectorOptions,
+    scope?: dom.ElementHandle,
+  ): Promise<boolean> {
+    return this._elementState(progress, selector, "checked", options, scope);
   }
 
-  async hover(progress: Progress, selector: string, options: types.PointerActionOptions & types.PointerActionWaitOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._hover(progress, options)));
+  async hover(
+    progress: Progress,
+    selector: string,
+    options: types.PointerActionOptions & types.PointerActionWaitOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._hover(progress, options),
+      ),
+    );
   }
 
-  async selectOption(progress: Progress, selector: string, elements: dom.ElementHandle[], values: types.SelectOption[], options: types.CommonActionOptions): Promise<string[]> {
-    return await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._selectOption(progress, elements, values, options));
+  async selectOption(
+    progress: Progress,
+    selector: string,
+    elements: dom.ElementHandle[],
+    values: types.SelectOption[],
+    options: types.CommonActionOptions,
+  ): Promise<string[]> {
+    return await this._retryWithProgressIfNotConnected(
+      progress,
+      selector,
+      options,
+      (handle) => handle._selectOption(progress, elements, values, options),
+    );
   }
 
-  async setInputFiles(progress: Progress, selector: string, params: Omit<channels.FrameSetInputFilesParams, 'timeout'> & { noAutoWaiting?: boolean }): Promise<channels.FrameSetInputFilesResult> {
+  async setInputFiles(
+    progress: Progress,
+    selector: string,
+    params: Omit<channels.FrameSetInputFilesParams, "timeout"> & {
+      noAutoWaiting?: boolean;
+    },
+  ): Promise<channels.FrameSetInputFilesResult> {
     const inputFileItems = await prepareFilesForUpload(this, params);
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, params, handle => handle._setInputFiles(progress, inputFileItems)));
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        params,
+        (handle) => handle._setInputFiles(progress, inputFileItems),
+      ),
+    );
   }
 
-  async type(progress: Progress, selector: string, text: string, options: { delay?: number, noAutoWaiting?: boolean } & types.StrictOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._type(progress, text, options)));
+  async type(
+    progress: Progress,
+    selector: string,
+    text: string,
+    options: { delay?: number; noAutoWaiting?: boolean } & types.StrictOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._type(progress, text, options),
+      ),
+    );
   }
 
-  async press(progress: Progress, selector: string, key: string, options: { delay?: number, noWaitAfter?: boolean, noAutoWaiting?: boolean } & types.StrictOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._press(progress, key, options)));
+  async press(
+    progress: Progress,
+    selector: string,
+    key: string,
+    options: {
+      delay?: number;
+      noWaitAfter?: boolean;
+      noAutoWaiting?: boolean;
+    } & types.StrictOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._press(progress, key, options),
+      ),
+    );
   }
 
-  async check(progress: Progress, selector: string, options: types.PointerActionWaitOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._setChecked(progress, true, options)));
+  async check(
+    progress: Progress,
+    selector: string,
+    options: types.PointerActionWaitOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._setChecked(progress, true, options),
+      ),
+    );
   }
 
-  async uncheck(progress: Progress, selector: string, options: types.PointerActionWaitOptions) {
-    return dom.assertDone(await this._retryWithProgressIfNotConnected(progress, selector, options, handle => handle._setChecked(progress, false, options)));
+  async uncheck(
+    progress: Progress,
+    selector: string,
+    options: types.PointerActionWaitOptions,
+  ) {
+    return dom.assertDone(
+      await this._retryWithProgressIfNotConnected(
+        progress,
+        selector,
+        options,
+        (handle) => handle._setChecked(progress, false, options),
+      ),
+    );
   }
 
   async waitForTimeout(progress: Progress, timeout: number) {
     return progress.wait(timeout);
   }
 
-  async expect(progress: Progress, selector: string | undefined, options: FrameExpectParams): Promise<ExpectResult> {
-    progress.log(`${renderTitleForCall(progress.metadata)}${options.timeoutForLogs ? ` with timeout ${options.timeoutForLogs}ms` : ''}`);
-    const lastIntermediateResult: { received?: any, isSet: boolean, errorMessage?: string } = { isSet: false };
+  async expect(
+    progress: Progress,
+    selector: string | undefined,
+    options: FrameExpectParams,
+  ): Promise<ExpectResult> {
+    progress.log(
+      `${renderTitleForCall(progress.metadata)}${options.timeoutForLogs ? ` with timeout ${options.timeoutForLogs}ms` : ""}`,
+    );
+    const lastIntermediateResult: {
+      received?: any;
+      isSet: boolean;
+      errorMessage?: string;
+    } = { isSet: false };
     const fixupMetadataError = (result: ExpectResult) => {
       // Library mode special case for the expect errors which are return values, not exceptions.
       if (result.matches === options.isNot)
-        progress.metadata.error = { error: { name: 'Expect', message: 'Expect failed' } };
+        progress.metadata.error = {
+          error: { name: "Expect", message: "Expect failed" },
+        };
     };
     try {
       // Step 1: perform locator handlers checkpoint with a specified timeout.
-      if (selector)
-        progress.log(`waiting for ${this._asLocator(selector)}`);
+      if (selector) progress.log(`waiting for ${this._asLocator(selector)}`);
       if (!options.noAutoWaiting)
         await this._page.performActionPreChecks(progress);
 
@@ -1395,154 +2117,219 @@ export class Frame extends SdkObject<FrameEventMap> {
       // Supports the case of `expect(locator).toBeVisible({ timeout: 1 })`
       // that should succeed when the locator is already visible.
       try {
-        const resultOneShot = await this._expectInternal(progress, selector, options, lastIntermediateResult, true);
+        const resultOneShot = await this._expectInternal(
+          progress,
+          selector,
+          options,
+          lastIntermediateResult,
+          true,
+        );
         if (options.noAutoWaiting || resultOneShot.matches !== options.isNot)
           return resultOneShot;
       } catch (e) {
-        if (options.noAutoWaiting || this.isNonRetriableError(e))
-          throw e;
+        if (options.noAutoWaiting || this.isNonRetriableError(e)) throw e;
         // Ignore any other errors from one-shot, we'll handle them during retries.
       }
 
       // Step 3: auto-retry expect with increasing timeouts. Bounded by the total remaining time.
-      const result = await this.retryWithProgressAndTimeouts(progress, [100, 250, 500, 1000], async continuePolling => {
-        if (!options.noAutoWaiting)
-          await this._page.performActionPreChecks(progress);
-        const { matches, received } = await this._expectInternal(progress, selector, options, lastIntermediateResult, false);
-        if (matches === options.isNot) {
-          // Keep waiting in these cases:
-          // expect(locator).conditionThatDoesNotMatch
-          // expect(locator).not.conditionThatDoesMatch
-          return continuePolling;
-        }
-        return { matches, received };
-      });
+      const result = await this.retryWithProgressAndTimeouts(
+        progress,
+        [100, 250, 500, 1000],
+        async (continuePolling) => {
+          if (!options.noAutoWaiting)
+            await this._page.performActionPreChecks(progress);
+          const { matches, received } = await this._expectInternal(
+            progress,
+            selector,
+            options,
+            lastIntermediateResult,
+            false,
+          );
+          if (matches === options.isNot) {
+            // Keep waiting in these cases:
+            // expect(locator).conditionThatDoesNotMatch
+            // expect(locator).not.conditionThatDoesMatch
+            return continuePolling;
+          }
+          return { matches, received };
+        },
+      );
       fixupMetadataError(result);
       return result;
     } catch (e) {
       // Q: Why not throw upon isNonRetriableError(e) as in other places?
       // A: We want user to receive a friendly message containing the last intermediate result.
-      const result: ExpectResult = { matches: options.isNot, log: compressCallLog(progress.metadata.log) };
+      const result: ExpectResult = {
+        matches: options.isNot,
+        log: compressCallLog(progress.metadata.log),
+      };
       if (isInvalidSelectorError(e)) {
-        result.errorMessage = 'Error: ' + e.message;
+        result.errorMessage = "Error: " + e.message;
       } else if (js.isJavaScriptErrorInEvaluate(e)) {
         result.errorMessage = e.message;
       } else if (lastIntermediateResult.isSet) {
         result.received = lastIntermediateResult.received;
         result.errorMessage = lastIntermediateResult.errorMessage;
       }
-      if (e instanceof TimeoutError)
-        result.timedOut = true;
+      if (e instanceof TimeoutError) result.timedOut = true;
       fixupMetadataError(result);
       return result;
     }
   }
 
-  private async _expectInternal(progress: Progress, selector: string | undefined, options: FrameExpectParams, lastIntermediateResult: { received?: any, isSet: boolean, errorMessage?: string }, noAbort: boolean) {
+  private async _expectInternal(
+    progress: Progress,
+    selector: string | undefined,
+    options: FrameExpectParams,
+    lastIntermediateResult: {
+      received?: any;
+      isSet: boolean;
+      errorMessage?: string;
+    },
+    noAbort: boolean,
+  ) {
     // The first expect check, a.k.a. one-shot, always finishes - even when progress is aborted.
-    const race = <T>(p: Promise<T>) => noAbort ? p : progress.race(p);
-    const selectorInFrame = selector ? await race(this.selectors.resolveFrameForSelector(selector, { strict: true })) : undefined;
+    const race = <T>(p: Promise<T>) => (noAbort ? p : progress.race(p));
+    const selectorInFrame = selector
+      ? await race(
+          this.selectors.resolveFrameForSelector(selector, { strict: true }),
+        )
+      : undefined;
 
     const { frame, info } = selectorInFrame || { frame: this, info: undefined };
-    const world = options.expression === 'to.have.property' ? 'main' : (info?.world ?? 'utility');
+    const world =
+      options.expression === "to.have.property"
+        ? "main"
+        : (info?.world ?? "utility");
     const context = await race(frame._context(world));
     const injected = await race(context.injectedScript());
 
-    const { log, matches, received, missingReceived } = await race(injected.evaluate(async (injected, { info, options, callId }) => {
-      const elements = info ? injected.querySelectorAll(info.parsed, document) : [];
-      if (callId)
-        injected.markTargetElements(new Set(elements), callId);
-      const isArray = options.expression === 'to.have.count' || options.expression.endsWith('.array');
-      let log = '';
-      if (isArray)
-        log = `  locator resolved to ${elements.length} element${elements.length === 1 ? '' : 's'}`;
-      else if (elements.length > 1)
-        throw injected.strictModeViolationError(info!.parsed, elements);
-      else if (elements.length)
-        log = `  locator resolved to ${injected.previewNode(elements[0])}`;
-      if (info)
-        injected.checkDeprecatedSelectorUsage(info.parsed, elements);
-      return { log, ...await injected.expect(elements[0], options, elements) };
-    }, { info, options, callId: progress.metadata.id }));
+    const { log, matches, received, missingReceived } = await race(
+      injected.evaluate(
+        async (injected, { info, options, callId }) => {
+          const elements = info
+            ? injected.querySelectorAll(info.parsed, document)
+            : [];
+          if (callId) injected.markTargetElements(new Set(elements), callId);
+          const isArray =
+            options.expression === "to.have.count" ||
+            options.expression.endsWith(".array");
+          let log = "";
+          if (isArray)
+            log = `  locator resolved to ${elements.length} element${elements.length === 1 ? "" : "s"}`;
+          else if (elements.length > 1)
+            throw injected.strictModeViolationError(info!.parsed, elements);
+          else if (elements.length)
+            log = `  locator resolved to ${injected.previewNode(elements[0])}`;
+          if (info)
+            injected.checkDeprecatedSelectorUsage(info.parsed, elements);
+          return {
+            log,
+            ...(await injected.expect(elements[0], options, elements)),
+          };
+        },
+        { info, options, callId: progress.metadata.id },
+      ),
+    );
 
-    if (log)
-      progress.log(log);
+    if (log) progress.log(log);
     // Note: missingReceived avoids `unexpected value "undefined"` when element was not found.
     if (matches === options.isNot) {
       if (missingReceived) {
-        lastIntermediateResult.errorMessage = 'Error: element(s) not found';
+        lastIntermediateResult.errorMessage = "Error: element(s) not found";
       } else {
         lastIntermediateResult.errorMessage = undefined;
         lastIntermediateResult.received = received;
       }
       lastIntermediateResult.isSet = true;
       if (!missingReceived && !Array.isArray(received))
-        progress.log(`  unexpected value "${renderUnexpectedValue(options.expression, received)}"`);
+        progress.log(
+          `  unexpected value "${renderUnexpectedValue(options.expression, received)}"`,
+        );
     }
     return { matches, received };
   }
 
-  async waitForFunctionExpression<R>(progress: Progress, expression: string, isFunction: boolean | undefined, arg: any, options: { pollingInterval?: number }, world: types.World = 'main'): Promise<js.SmartHandle<R>> {
-    if (typeof options.pollingInterval === 'number')
-      assert(options.pollingInterval > 0, 'Cannot poll with non-positive interval: ' + options.pollingInterval);
+  async waitForFunctionExpression<R>(
+    progress: Progress,
+    expression: string,
+    isFunction: boolean | undefined,
+    arg: any,
+    options: { pollingInterval?: number },
+    world: types.World = "main",
+  ): Promise<js.SmartHandle<R>> {
+    if (typeof options.pollingInterval === "number")
+      assert(
+        options.pollingInterval > 0,
+        "Cannot poll with non-positive interval: " + options.pollingInterval,
+      );
     expression = js.normalizeEvaluationExpression(expression, isFunction);
     return this.retryWithProgressAndTimeouts(progress, [100], async () => {
-      const context = world === 'main' ? await progress.race(this._mainContext()) : await progress.race(this._utilityContext());
+      const context =
+        world === "main"
+          ? await progress.race(this._mainContext())
+          : await progress.race(this._utilityContext());
       const injectedScript = await progress.race(context.injectedScript());
-      const handle = await progress.race(injectedScript.evaluateHandle((injected, { expression, isFunction, polling, arg }) => {
-        let evaledExpression: any;
-        const predicate = (): R => {
-          // NOTE: make sure to use `globalThis.eval` instead of `self.eval` due to a bug with sandbox isolation
-          // in firefox.
-          // See https://bugzilla.mozilla.org/show_bug.cgi?id=1814898
-          let result = evaledExpression ?? globalThis.eval(expression);
-          if (isFunction === true) {
-            evaledExpression = result;
-            result = result(arg);
-          } else if (isFunction === false) {
-            result = result;
-          } else {
-            // auto detect.
-            if (typeof result === 'function') {
-              evaledExpression = result;
-              result = result(arg);
-            }
-          }
-          return result;
-        };
+      const handle = await progress.race(
+        injectedScript.evaluateHandle(
+          (injected, { expression, isFunction, polling, arg }) => {
+            let evaledExpression: any;
+            const predicate = (): R => {
+              // NOTE: make sure to use `globalThis.eval` instead of `self.eval` due to a bug with sandbox isolation
+              // in firefox.
+              // See https://bugzilla.mozilla.org/show_bug.cgi?id=1814898
+              let result = evaledExpression ?? globalThis.eval(expression);
+              if (isFunction === true) {
+                evaledExpression = result;
+                result = result(arg);
+              } else if (isFunction === false) {
+                result = result;
+              } else {
+                // auto detect.
+                if (typeof result === "function") {
+                  evaledExpression = result;
+                  result = result(arg);
+                }
+              }
+              return result;
+            };
 
-        let fulfill: (result: R) => void;
-        let reject: (error: Error) => void;
-        let aborted = false;
-        const result = new Promise<R>((f, r) => { fulfill = f; reject = r; });
+            let fulfill: (result: R) => void;
+            let reject: (error: Error) => void;
+            let aborted = false;
+            const result = new Promise<R>((f, r) => {
+              fulfill = f;
+              reject = r;
+            });
 
-        const next = () => {
-          if (aborted)
-            return;
-          try {
-            const success = predicate();
-            if (success) {
-              fulfill(success);
-              return;
-            }
-            if (typeof polling !== 'number')
-              injected.utils.builtins.requestAnimationFrame(next);
-            else
-              injected.utils.builtins.setTimeout(next, polling);
-          } catch (e) {
-            reject(e);
-          }
-        };
+            const next = () => {
+              if (aborted) return;
+              try {
+                const success = predicate();
+                if (success) {
+                  fulfill(success);
+                  return;
+                }
+                if (typeof polling !== "number")
+                  injected.utils.builtins.requestAnimationFrame(next);
+                else injected.utils.builtins.setTimeout(next, polling);
+              } catch (e) {
+                reject(e);
+              }
+            };
 
-        next();
-        return { result, abort: () => aborted = true };
-      }, { expression, isFunction, polling: options.pollingInterval, arg }));
+            next();
+            return { result, abort: () => (aborted = true) };
+          },
+          { expression, isFunction, polling: options.pollingInterval, arg },
+        ),
+      );
       try {
-        return await progress.race(handle.evaluateHandle(h => h.result));
+        return await progress.race(handle.evaluateHandle((h) => h.result));
       } catch (error) {
         // Note: it is important to await "abort()" to prevent any side effects
         // after this method returns.
-        await handle.evaluate(h => h.abort()).catch(() => {});
+        await handle.evaluate((h) => h.abort()).catch(() => {});
         throw error;
       } finally {
         handle.dispose();
@@ -1550,14 +2337,24 @@ export class Frame extends SdkObject<FrameEventMap> {
     });
   }
 
-  async waitForFunctionValueInUtility<R>(progress: Progress, pageFunction: js.Func1<any, R>) {
+  async waitForFunctionValueInUtility<R>(
+    progress: Progress,
+    pageFunction: js.Func1<any, R>,
+  ) {
     const expression = `() => {
       const result = (${pageFunction})();
       if (!result)
         return result;
       return JSON.stringify(result);
     }`;
-    const handle = await this.waitForFunctionExpression(progress, expression, true, undefined, {}, 'utility');
+    const handle = await this.waitForFunctionExpression(
+      progress,
+      expression,
+      true,
+      undefined,
+      {},
+      "utility",
+    );
     return JSON.parse(handle.rawValue()) as R;
   }
 
@@ -1569,73 +2366,108 @@ export class Frame extends SdkObject<FrameEventMap> {
       });
     } catch {
       const url = this.pendingDocument()?.request?.url();
-      if (url)
-        return `Loading ${url}`;
-      return '';
+      if (url) return `Loading ${url}`;
+      return "";
     }
   }
 
   async rafrafTimeout(progress: Progress, timeout: number): Promise<void> {
-    if (timeout === 0)
-      return;
+    if (timeout === 0) return;
     const context = await progress.race(this._utilityContext());
     await Promise.all([
       // wait for double raf
-      progress.race(context.evaluate(() => new Promise(x => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(x);
-        });
-      }))),
+      progress.race(
+        context.evaluate(
+          () =>
+            new Promise((x) => {
+              requestAnimationFrame(() => {
+                requestAnimationFrame(x);
+              });
+            }),
+        ),
+      ),
       progress.wait(timeout),
     ]);
   }
 
   _onDetached() {
     this._stopNetworkIdleTimer();
-    this._detachedScope.close(new Error('Frame was detached'));
+    this._detachedScope.close(new Error("Frame was detached"));
     for (const data of this._contextData.values()) {
-      if (data.context)
-        data.context.contextDestroyed('Frame was detached');
-      data.contextPromise.resolve({ destroyedReason: 'Frame was detached' });
+      if (data.context) data.context.contextDestroyed("Frame was detached");
+      data.contextPromise.resolve({ destroyedReason: "Frame was detached" });
     }
-    if (this._parentFrame)
-      this._parentFrame._childFrames.delete(this);
+    if (this._parentFrame) this._parentFrame._childFrames.delete(this);
     this._parentFrame = null;
   }
 
-  private async _callOnElementOnceMatches<T, R>(progress: Progress, selector: string, body: ElementCallback<T, R>, taskData: T, options: types.StrictOptions & { mainWorld?: boolean }, scope?: dom.ElementHandle): Promise<R> {
+  private async _callOnElementOnceMatches<T, R>(
+    progress: Progress,
+    selector: string,
+    body: ElementCallback<T, R>,
+    taskData: T,
+    options: types.StrictOptions & { mainWorld?: boolean },
+    scope?: dom.ElementHandle,
+  ): Promise<R> {
     const callbackText = body.toString();
     progress.log(`waiting for ${this._asLocator(selector)}`);
-    const promise = this.retryWithProgressAndTimeouts(progress, [0, 20, 50, 100, 100, 500], async continuePolling => {
-      const resolved = await progress.race(this.selectors.resolveInjectedForSelector(selector, options, scope));
-      if (!resolved)
-        return continuePolling;
-      const { log, success, value } = await progress.race(resolved.injected.evaluate((injected, { info, callbackText, taskData, callId, root }) => {
-        const callback = injected.eval(callbackText) as ElementCallback<T, R>;
-        const element = injected.querySelector(info.parsed, root || document, info.strict);
-        if (!element)
-          return { success: false };
-        const log = `  locator resolved to ${injected.previewNode(element)}`;
-        if (callId)
-          injected.markTargetElements(new Set([element]), callId);
-        return { log, success: true, value: callback(injected, element, taskData as T) };
-      }, { info: resolved.info, callbackText, taskData, callId: progress.metadata.id, root: resolved.frame === this ? scope : undefined }));
-      if (log)
-        progress.log(log);
-      if (!success)
-        return continuePolling;
-      return value!;
-    });
-    return scope ? scope._context._raceAgainstContextDestroyed(promise) : promise;
+    const promise = this.retryWithProgressAndTimeouts(
+      progress,
+      [0, 20, 50, 100, 100, 500],
+      async (continuePolling) => {
+        const resolved = await progress.race(
+          this.selectors.resolveInjectedForSelector(selector, options, scope),
+        );
+        if (!resolved) return continuePolling;
+        const { log, success, value } = await progress.race(
+          resolved.injected.evaluate(
+            (injected, { info, callbackText, taskData, callId, root }) => {
+              const callback = injected.eval(callbackText) as ElementCallback<
+                T,
+                R
+              >;
+              const element = injected.querySelector(
+                info.parsed,
+                root || document,
+                info.strict,
+              );
+              if (!element) return { success: false };
+              const log = `  locator resolved to ${injected.previewNode(element)}`;
+              if (callId)
+                injected.markTargetElements(new Set([element]), callId);
+              return {
+                log,
+                success: true,
+                value: callback(injected, element, taskData as T),
+              };
+            },
+            {
+              info: resolved.info,
+              callbackText,
+              taskData,
+              callId: progress.metadata.id,
+              root: resolved.frame === this ? scope : undefined,
+            },
+          ),
+        );
+        if (log) progress.log(log);
+        if (!success) return continuePolling;
+        return value!;
+      },
+    );
+    return scope
+      ? scope._context._raceAgainstContextDestroyed(promise)
+      : promise;
   }
 
-  private _setContext(world: types.World, context: dom.FrameExecutionContext | null) {
+  private _setContext(
+    world: types.World,
+    context: dom.FrameExecutionContext | null,
+  ) {
     const data = this._contextData.get(world)!;
     data.context = context;
-    if (context)
-      data.contextPromise.resolve(context);
-    else
-      data.contextPromise = new ManualPromise();
+    if (context) data.contextPromise.resolve(context);
+    else data.contextPromise = new ManualPromise();
   }
 
   _contextCreated(world: types.World, context: dom.FrameExecutionContext) {
@@ -1644,7 +2476,9 @@ export class Frame extends SdkObject<FrameEventMap> {
     // connections so we might end up creating multiple isolated worlds.
     // We can use either.
     if (data.context) {
-      data.context.contextDestroyed('Execution context was destroyed, most likely because of a navigation');
+      data.context.contextDestroyed(
+        "Execution context was destroyed, most likely because of a navigation",
+      );
       this._setContext(world, null);
     }
     this._setContext(world, context);
@@ -1653,12 +2487,12 @@ export class Frame extends SdkObject<FrameEventMap> {
   _contextDestroyed(context: dom.FrameExecutionContext) {
     // Sometimes we get this after detach, in which case we should not reset
     // our already destroyed contexts to something that will never resolve.
-    if (this._detachedScope.isClosed())
-      return;
-    context.contextDestroyed('Execution context was destroyed, most likely because of a navigation');
+    if (this._detachedScope.isClosed()) return;
+    context.contextDestroyed(
+      "Execution context was destroyed, most likely because of a navigation",
+    );
     for (const [world, data] of this._contextData) {
-      if (data.context === context)
-        this._setContext(world, null);
+      if (data.context === context) this._setContext(world, null);
     }
   }
 
@@ -1667,7 +2501,10 @@ export class Frame extends SdkObject<FrameEventMap> {
     // We should not start a timer and report networkidle in detached frames.
     // This happens at least in Firefox for child frames, where we may get requestFinished
     // after the frame was detached - probably a race in the Firefox itself.
-    if (this._firedLifecycleEvents.has('networkidle') || this._detachedScope.isClosed())
+    if (
+      this._firedLifecycleEvents.has("networkidle") ||
+      this._detachedScope.isClosed()
+    )
       return;
     this._networkIdleTimer = setTimeout(() => {
       this._firedNetworkIdleSelf = true;
@@ -1676,43 +2513,68 @@ export class Frame extends SdkObject<FrameEventMap> {
   }
 
   _stopNetworkIdleTimer() {
-    if (this._networkIdleTimer)
-      clearTimeout(this._networkIdleTimer);
+    if (this._networkIdleTimer) clearTimeout(this._networkIdleTimer);
     this._networkIdleTimer = undefined;
     this._firedNetworkIdleSelf = false;
   }
 
   async extendInjectedScript(source: string, arg?: any) {
-    const context = await this._context('main');
+    const context = await this._context("main");
     const injectedScriptHandle = await context.injectedScript();
-    await injectedScriptHandle.evaluate((injectedScript, { source, arg }) => {
-      injectedScript.extend(source, arg);
-    }, { source, arg });
+    await injectedScriptHandle.evaluate(
+      (injectedScript, { source, arg }) => {
+        injectedScript.extend(source, arg);
+      },
+      { source, arg },
+    );
   }
 
-  async ariaSnapshot(progress: Progress, options: { mode?: 'ai' | 'default', track?: string, doNotRenderActive?: boolean, selector?: string, depth?: number } = {}): Promise<{ snapshot: string }> {
+  async ariaSnapshot(
+    progress: Progress,
+    options: {
+      mode?: "ai" | "default";
+      track?: string;
+      doNotRenderActive?: boolean;
+      selector?: string;
+      depth?: number;
+    } = {},
+  ): Promise<{ snapshot: string }> {
     if (options.selector && options.track)
-      throw new Error('Cannot specify both selector and track options');
+      throw new Error("Cannot specify both selector and track options");
 
     let targetFrame: Frame;
     let info: SelectorInfo | undefined;
     if (options.selector) {
-      const resolved = await this.selectors.resolveInjectedForSelector(options.selector, { strict: true });
+      const resolved = await this.selectors.resolveInjectedForSelector(
+        options.selector,
+        { strict: true },
+      );
       if (!resolved)
-        throw new Error(`Selector "${options.selector}" did not resolve to any element`);
+        throw new Error(
+          `Selector "${options.selector}" did not resolve to any element`,
+        );
       targetFrame = resolved.frame;
       info = resolved.info;
     } else {
       targetFrame = this;
     }
 
-    const result = await ariaSnapshotForFrame(progress, targetFrame, { ...options, info });
-    const snapshot = options.track && result.incremental ? result.incremental.join('\n') : result.full.join('\n');
+    const result = await ariaSnapshotForFrame(progress, targetFrame, {
+      ...options,
+      info,
+    });
+    const snapshot =
+      options.track && result.incremental
+        ? result.incremental.join("\n")
+        : result.full.join("\n");
     return { snapshot };
   }
 
   private _asLocator(selector: string) {
-    return asLocator(this._page.browserContext._browser.sdkLanguage(), selector);
+    return asLocator(
+      this._page.browserContext._browser.sdkLanguage(),
+      selector,
+    );
   }
 }
 
@@ -1733,23 +2595,28 @@ class SignalBarrier {
 
   addFrameNavigation(frame: Frame) {
     // Auto-wait top-level navigations only.
-    if (frame.parentFrame())
-      return;
+    if (frame.parentFrame()) return;
     this.retain();
-    const waiter = helper.waitForEvent(this._progress, frame, Frame.Events.InternalNavigation, (e: NavigationEvent) => {
-      if (!e.isPublic)
-        return false;
-      if (!e.error && this._progress)
-        this._progress.log(`  navigated to "${frame._url}"`);
-      return true;
-    });
-    LongStandingScope.raceMultiple([
-      frame._page.openScope,
-      frame._detachedScope,
-    ], waiter.promise).catch(() => {}).finally(() => {
-      waiter.dispose();
-      this.release();
-    });
+    const waiter = helper.waitForEvent(
+      this._progress,
+      frame,
+      Frame.Events.InternalNavigation,
+      (e: NavigationEvent) => {
+        if (!e.isPublic) return false;
+        if (!e.error && this._progress)
+          this._progress.log(`  navigated to "${frame._url}"`);
+        return true;
+      },
+    );
+    LongStandingScope.raceMultiple(
+      [frame._page.openScope, frame._detachedScope],
+      waiter.promise,
+    )
+      .catch(() => {})
+      .finally(() => {
+        waiter.dispose();
+        this.release();
+      });
   }
 
   retain() {
@@ -1758,21 +2625,23 @@ class SignalBarrier {
 
   release() {
     --this._protectCount;
-    if (!this._protectCount)
-      this._promise.resolve();
+    if (!this._protectCount) this._promise.resolve();
   }
 }
 
-function verifyLifecycle(name: string, waitUntil: types.LifecycleEvent): types.LifecycleEvent {
-  if (waitUntil as unknown === 'networkidle0')
-    waitUntil = 'networkidle';
+function verifyLifecycle(
+  name: string,
+  waitUntil: types.LifecycleEvent,
+): types.LifecycleEvent {
+  if ((waitUntil as unknown) === "networkidle0") waitUntil = "networkidle";
   if (!types.kLifecycleEvents.has(waitUntil))
-    throw new Error(`${name}: expected one of (load|domcontentloaded|networkidle|commit)`);
+    throw new Error(
+      `${name}: expected one of (load|domcontentloaded|networkidle|commit)`,
+    );
   return waitUntil;
 }
 
 function renderUnexpectedValue(expression: string, received: any): string {
-  if (expression === 'to.match.aria')
-    return received ? received.raw : received;
+  if (expression === "to.match.aria") return received ? received.raw : received;
   return received;
 }

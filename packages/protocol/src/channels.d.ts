@@ -2804,6 +2804,7 @@ export interface FrameChannel extends FrameEventTarget, Channel {
   evalOnSelector(params: FrameEvalOnSelectorParams, progress?: Progress): Promise<FrameEvalOnSelectorResult>;
   evalOnSelectorAll(params: FrameEvalOnSelectorAllParams, progress?: Progress): Promise<FrameEvalOnSelectorAllResult>;
   addScriptTag(params: FrameAddScriptTagParams, progress?: Progress): Promise<FrameAddScriptTagResult>;
+  operateByAriaRef(params: FrameOperateByAriaRefParams, progress?: Progress): Promise<FrameOperateByAriaRefResult>;
   addStyleTag(params: FrameAddStyleTagParams, progress?: Progress): Promise<FrameAddStyleTagResult>;
   ariaSnapshot(params: FrameAriaSnapshotParams, progress?: Progress): Promise<FrameAriaSnapshotResult>;
   blur(params: FrameBlurParams, progress?: Progress): Promise<FrameBlurResult>;
@@ -2899,6 +2900,17 @@ export type FrameAddScriptTagOptions = {
 };
 export type FrameAddScriptTagResult = {
   element: ElementHandleChannel,
+};
+export type FrameOperateByAriaRefParams = {
+  ref: string,
+  action: string,
+  value?: string,
+};
+export type FrameOperateByAriaRefOptions = {
+  value?: string,
+};
+export type FrameOperateByAriaRefResult = {
+  value: string,
 };
 export type FrameAddStyleTagParams = {
   url?: string,
