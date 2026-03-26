@@ -161,6 +161,7 @@ export const methodMetainfo = new Map<string, MethodMetainfo>([
   ['Frame.evalOnSelector', { title: 'Evaluate', snapshot: true, pause: true, }],
   ['Frame.evalOnSelectorAll', { title: 'Evaluate', snapshot: true, pause: true, }],
   ['Frame.addScriptTag', { title: 'Add script tag', snapshot: true, pause: true, }],
+  ['Frame.operateByAriaRef', { title: 'Operate by ARIA reference', slowMo: true, snapshot: true, pause: true, }],
   ['Frame.addStyleTag', { title: 'Add style tag', snapshot: true, pause: true, }],
   ['Frame.ariaSnapshot', { title: 'Aria snapshot', group: 'getter', }],
   ['Frame.blur', { title: 'Blur', slowMo: true, snapshot: true, pause: true, }],

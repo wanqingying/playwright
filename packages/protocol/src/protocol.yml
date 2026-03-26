@@ -2304,6 +2304,19 @@ Frame:
         snapshot: true
         pause: true
 
+    operateByAriaRef:
+      title: Operate by ARIA reference
+      parameters:
+        ref: string
+        action: string
+        value: string?
+      returns:
+        value: string
+      flags:
+        slowMo: true
+        snapshot: true
+        pause: true
+
     addStyleTag:
       title: Add style tag
       parameters:

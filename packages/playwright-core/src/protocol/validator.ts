@@ -1645,6 +1645,14 @@ scheme.FrameAddScriptTagParams = tObject({
 scheme.FrameAddScriptTagResult = tObject({
   element: tChannel(['ElementHandle']),
 });
+scheme.FrameOperateByAriaRefParams = tObject({
+  ref: tString,
+  action: tString,
+  value: tOptional(tString),
+});
+scheme.FrameOperateByAriaRefResult = tObject({
+  value: tString,
+});
 scheme.FrameAddStyleTagParams = tObject({
   url: tOptional(tString),
   content: tOptional(tString),
